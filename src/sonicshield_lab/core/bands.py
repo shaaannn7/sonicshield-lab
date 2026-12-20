@@ -380,6 +380,18 @@ def build_mode_presets() -> dict[str, FrequencyMode]:
     }
 
 
+def spectrum_visual_bounds(f0: float, f1: float, sample_rate: int) -> tuple[float, float]:
+    """Return ``(vis_low, vis_high)`` Hz span matching ``BandDemodulator`` spectrum bins."""
+    lo = min(float(f0), float(f1))
+    hi = max(float(f0), float(f1))
+    span = max(100.0, hi - lo)
+    vis_low = max(100.0, lo - 0.5 * span)
+    vis_high = min(float(sample_rate) * 0.49, hi + 0.5 * span)
+    if vis_high <= vis_low:
+        vis_high = vis_low + 100.0
+    return vis_low, vis_high
+
+
 __all__ = [
     "AUDIBLE_MAX_HZ",
     "BAND_ALIASES",
@@ -408,6 +420,7 @@ __all__ = [
     "min_tone_separation_hz",
     "resolve_band",
     "resolve_rx_bands",
+    "spectrum_visual_bounds",
     "validate_bit_ms",
     "validate_band_frequencies",
     "validate_sample_rate",

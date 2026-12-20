@@ -38,7 +38,13 @@ from sonicshield_lab.cli.common import (
 )
 from sonicshield_lab.cli.rx import LiveCapture
 from sonicshield_lab.config import SonicShieldConfig
-from sonicshield_lab.core.bands import collect_band_warnings
+from sonicshield_lab.core.bands import (
+    BAND_PRESETS,
+    Band,
+    collect_band_warnings,
+    resolve_band,
+    resolve_rx_bands,
+)
 from sonicshield_lab.core.detector import (
     DEFAULT_SCAN_BANDS,
     AcousticMonitor,
@@ -67,6 +73,7 @@ from sonicshield_lab.tui.ui_kit import (
     FG_SLATE,
     RESET,
     SCAN_FRAMES,
+    NonBlockingKeyReader,
     badge,
     box_bot,
     box_row,
@@ -78,6 +85,7 @@ from sonicshield_lab.tui.ui_kit import (
     format_uptime,
     paint,
     printable_text,
+    tone_marker_columns,
 )
 
 logger = logging.getLogger(__name__)
@@ -141,6 +149,10 @@ class MonitorUiState:
     """Mutable defensive monitor state rendered by the live terminal HUD."""
 
     scan_label: str = "AUDIBLE + MID + ULTRASONIC"
+    focus_band: str = "all"
+    band_header_label: str = "AUTO [AUD/MID/ULT]"
+    focus_tones: tuple[float, float] | None = None
+    custom_band: Band | None = None
     decode_enabled: bool = True
     auth_enabled: bool = False
     log_path_label: str = ""
@@ -152,6 +164,82 @@ class MonitorUiState:
     last_alert: MonitorAlert | None = None
     alert_hold_until: float = 0.0
     history: deque[MonitorAlert] = field(default_factory=lambda: deque(maxlen=6))
+
+
+MONITOR_CYCLE_ORDER: tuple[str, ...] = ("all", "audible", "mid", "ultrasonic")
+
+
+def next_monitor_band_key(current: str, *, has_custom: bool = False) -> str:
+    """Advance live monitor focus band through all/presets (plus custom if active)."""
+    order = list(MONITOR_CYCLE_ORDER)
+    if has_custom:
+        order.append("custom")
+    norm = current.strip().lower()
+    if norm == "auto":
+        norm = "all"
+    elif norm == "high":
+        norm = "ultrasonic"
+    elif norm == "normal":
+        norm = "audible"
+    if norm not in order:
+        return order[0]
+    return order[(order.index(norm) + 1) % len(order)]
+
+
+def format_monitor_band_header(key: str, *, custom_band: Band | None = None) -> str:
+    """Return compact header band + tone description for monitor HUD."""
+    norm = key.strip().lower()
+    if norm in ("all", "auto"):
+        return "AUTO [AUD/MID/ULT]"
+    if norm == "custom" and custom_band is not None:
+        return f"CUSTOM {custom_band.f0:.0f}/{custom_band.f1:.0f}Hz"
+    b = BAND_PRESETS.get(norm)
+    if b is not None:
+        if b.f0 >= 10000.0 or b.f1 >= 10000.0:
+            return f"{b.name.upper()} {b.f0 / 1000:.1f}/{b.f1 / 1000:.1f}k"
+        return f"{b.name.upper()} {b.f0:.0f}/{b.f1:.0f}Hz"
+    return norm.upper()
+
+
+SCAN_BAND_BY_NAME: dict[str, BandScanSpec] = {spec.name: spec for spec in DEFAULT_SCAN_BANDS}
+
+
+def _scan_bands_for_tones(f0: float, f1: float) -> tuple[BandScanSpec, ...]:
+    lo = min(f0, f1)
+    hi = max(f0, f1)
+    matched = tuple(
+        spec
+        for spec in DEFAULT_SCAN_BANDS
+        if (spec.low_hz <= lo <= spec.high_hz) or (spec.low_hz <= hi <= spec.high_hz)
+    )
+    return matched if matched else DEFAULT_SCAN_BANDS
+
+
+def cycle_monitor_band(ui: MonitorUiState, monitor: AcousticMonitor) -> str:
+    """Cycle live monitor band focus ('b' key) cleanly without stopping capture."""
+    nxt = next_monitor_band_key(ui.focus_band, has_custom=ui.custom_band is not None)
+    bit_ms = monitor.decode_bit_ms
+    if nxt == "custom" and ui.custom_band is not None:
+        scan_bands = _scan_bands_for_tones(ui.custom_band.f0, ui.custom_band.f1)
+        decode_modes = [ui.custom_band.to_frequency_mode()]
+        ui.focus_tones = (ui.custom_band.f0, ui.custom_band.f1)
+    elif nxt == "all":
+        scan_bands = DEFAULT_SCAN_BANDS
+        decode_modes = [
+            b.to_frequency_mode()
+            for b in resolve_rx_bands("auto", sample_rate=monitor.sample_rate, bit_ms=bit_ms, emit_warnings=False)
+        ]
+        ui.focus_tones = None
+    else:
+        band = resolve_band(nxt, sample_rate=monitor.sample_rate, bit_ms=bit_ms, emit_warnings=False)
+        scan_bands = _resolve_scan_bands(nxt)
+        decode_modes = [band.to_frequency_mode()]
+        ui.focus_tones = (band.f0, band.f1)
+    monitor.reconfigure_bands(scan_bands=scan_bands, decode_modes=decode_modes)
+    ui.focus_band = nxt
+    ui.scan_label = " + ".join(s.name.upper() for s in scan_bands)
+    ui.band_header_label = format_monitor_band_header(nxt, custom_band=ui.custom_band)
+    return nxt
 
 
 def record_alerts(
@@ -215,7 +303,9 @@ def render_monitor_panel_lines(
 
     uptime_str = format_uptime(time.monotonic() - ui.started_at)
     title_l = paint(
-        "◈ AIRGAP-MONITOR // FSK DEFENDER" if compact else "◈ AIRGAP-MONITOR // OUT-OF-BAND ACOUSTIC DEFENDER",
+        f"◈ MONITOR [{ui.band_header_label}]"
+        if compact
+        else f"◈ AIRGAP-MONITOR // BAND: {ui.band_header_label}",
         BOLD,
         FG_MATRIX,
         use_color=use_color,
@@ -263,11 +353,37 @@ def render_monitor_panel_lines(
     bar_w = 10 if compact else (22 if inner_w >= 88 else 16)
     for st in statuses:
         b_badge = badge(f"{st.band.upper():<10}", FG_CRIMSON if st.active_pair else FG_CYAN, BG_BADGE_ERR if st.active_pair else BG_BADGE_LOCK if st.snr_db >= 9.0 else BG_BADGE_IDLE, use_color=use_color)
-        spec_bar = format_color_spectrum(st.spectrum_bins, bar_w, use_color=use_color)
+        scan_spec = SCAN_BAND_BY_NAME.get(st.band)
+        marker_tones: tuple[float, float] | None = st.active_pair
+        if marker_tones is None and ui.focus_tones is not None and scan_spec is not None:
+            t0, t1 = ui.focus_tones
+            if scan_spec.low_hz <= t0 <= scan_spec.high_hz or scan_spec.low_hz <= t1 <= scan_spec.high_hz:
+                marker_tones = (t0, t1)
+        if marker_tones is None and st.band in BAND_PRESETS:
+            preset_b = BAND_PRESETS[st.band]
+            marker_tones = (preset_b.f0, preset_b.f1)
+        marker_cols = (
+            tone_marker_columns(
+                marker_tones[0],
+                marker_tones[1],
+                vis_low=scan_spec.low_hz,
+                vis_high=scan_spec.high_hz,
+                width=bar_w,
+            )
+            if (marker_tones is not None and scan_spec is not None)
+            else None
+        )
+        spec_bar = format_color_spectrum(
+            st.spectrum_bins, bar_w, use_color=use_color, marker_cols=marker_cols
+        )
         pair_txt = (
             f"FSK {st.active_pair[0]:.0f}/{st.active_pair[1]:.0f}Hz ({st.last_confidence:.2f})"
             if st.active_pair is not None
-            else f"PK {st.peak_hz / 1000.0:4.1f}k"
+            else (
+                f"MARK {marker_tones[0] / 1000:.1f}/{marker_tones[1] / 1000:.1f}k | PK {st.peak_hz / 1000.0:4.1f}k"
+                if (not compact and marker_tones is not None and inner_w >= 72)
+                else f"PK {st.peak_hz / 1000.0:4.1f}k"
+            )
         )
         pair_fg = FG_CRIMSON if st.active_pair else FG_MID
         row = (
@@ -310,7 +426,7 @@ def render_monitor_panel_lines(
 
     lines.append(box_bot(width, border_fg=border_fg, use_color=use_color))
     footer = clip_ansi(
-        paint(" [CTRL+C] QUIT | DEFENSIVE MONITOR (LOCAL ONLY) | NO TELEMETRY ", FG_SLATE, use_color=use_color),
+        paint(" [B] CYCLE BAND | [CTRL+C] QUIT | DEFENSIVE MONITOR (LOCAL ONLY) ", FG_SLATE, use_color=use_color),
         max(20, width),
     )
     if len(lines) < rows:
@@ -378,23 +494,28 @@ def _run_monitor_stream(
     chunk_delay_sec: float = 0.0,
 ) -> None:
     last_draw = 0.0
-    for chunk in samples_iter:
-        ui.frame_tick += 1
-        now = time.monotonic()
-        alerts = monitor.feed(chunk)
-        record_alerts(
-            ui,
-            alerts,
-            plain=plain,
-            jsonl_fh=jsonl_fh,
-            webhook_parsed=webhook_parsed,
-            now=now,
-        )
-        if hud is not None and (alerts or (now - last_draw) >= 0.08):
-            hud.render(ui, [d.latest_status for d in monitor.detectors])
-            last_draw = now
-        if chunk_delay_sec > 0.0:
-            time.sleep(chunk_delay_sec)
+    with NonBlockingKeyReader() as key_reader:
+        for chunk in samples_iter:
+            ui.frame_tick += 1
+            if hud is not None and key_reader.poll_key() == "b":
+                cycle_monitor_band(ui, monitor)
+                hud.render(ui, [d.latest_status for d in monitor.detectors])
+                last_draw = time.monotonic()
+            now = time.monotonic()
+            alerts = monitor.feed(chunk)
+            record_alerts(
+                ui,
+                alerts,
+                plain=plain,
+                jsonl_fh=jsonl_fh,
+                webhook_parsed=webhook_parsed,
+                now=now,
+            )
+            if hud is not None and (alerts or (now - last_draw) >= 0.08):
+                hud.render(ui, [d.latest_status for d in monitor.detectors])
+                last_draw = now
+            if chunk_delay_sec > 0.0:
+                time.sleep(chunk_delay_sec)
 
     alerts = monitor.flush()
     record_alerts(ui, alerts, plain=plain, jsonl_fh=jsonl_fh, webhook_parsed=webhook_parsed)
@@ -560,8 +681,21 @@ def _run(args: argparse.Namespace) -> int:
         auth_key=auth_key,
     )
     hook_parsed: urllib.parse.SplitResult | None = getattr(args, "_webhook_parsed", None)
+    focus_key = getattr(args, "band", None) or ("all" if args.scan == "all" else args.scan)
+    if focus_key == "auto":
+        focus_key = "all" if args.scan == "all" else args.scan
+    cust_band = resolved_bands[0] if (len(resolved_bands) == 1 and resolved_bands[0].name == "custom") else None
+    focus_tones = (
+        (resolved_bands[0].f0, resolved_bands[0].f1)
+        if len(resolved_bands) == 1
+        else None
+    )
     ui = MonitorUiState(
         scan_label=" + ".join(b.name.upper() for b in scan_bands),
+        focus_band=focus_key,
+        band_header_label=format_monitor_band_header(focus_key, custom_band=cust_band),
+        focus_tones=focus_tones,
+        custom_band=cust_band,
         decode_enabled=not args.no_decode,
         auth_enabled=auth_key is not None,
         log_path_label=args.log_jsonl.name if args.log_jsonl else "",

@@ -558,7 +558,12 @@ def render_tx_status_lines(ui: TxUiState, width: int, *, use_color: bool) -> lis
         banner_bg = BG_BANNER_LOCK
         fg = FG_CYAN
         rem = max(0.0, ui.total_sec - ui.elapsed_sec)
-        head = f"{ui.phase_badge}  |  ELAPSED {ui.elapsed_sec:4.1f}s / {ui.total_sec:4.1f}s (REM {rem:4.1f}s)"
+        b_info = band_from_frequency_mode(ui.mode)
+        vis_note = "audible" if b_info.audible else "near-inaudible"
+        head = (
+            f"band={b_info.name} {b_info.f0:.0f}/{b_info.f1:.0f}Hz ({vis_note}) | "
+            f"{ui.phase_badge} | {ui.elapsed_sec:4.1f}/{ui.total_sec:4.1f}s (REM {rem:4.1f}s)"
+        )
     elif ui.status_state == "err":
         pill = badge("TX ERROR", FG_CRIMSON, BG_BADGE_ERR, use_color=use_color)
         banner_bg = BG_BANNER_ERR
@@ -643,12 +648,16 @@ def render_tx_panel_lines(
     baud = 1000.0 / max(1, ui.bit_ms)
     border_fg = FG_CYAN if ui.status_state == "tx" else (FG_CRIMSON if ui.status_state == "err" else FG_SLATE)
 
-    title_txt = paint(
-        "◈ SONICSHIELD-TX // LAB" if compact else "◈ SONICSHIELD-TX // ACOUSTIC LAB MODULATOR",
-        BOLD,
-        FG_MATRIX,
-        use_color=use_color,
+    title_str = (
+        "◈ SONICSHIELD-TX // LAB"
+        if compact
+        else (
+            "◈ SONICSHIELD-TX // MODULATOR"
+            if inner_w < 80
+            else "◈ SONICSHIELD-TX // ACOUSTIC LAB MODULATOR"
+        )
     )
+    title_txt = paint(title_str, BOLD, FG_MATRIX, use_color=use_color)
     if ui.auth_enabled:
         fec_pill = badge(
             f"V3+AUTH #{ui.next_counter}",
@@ -663,12 +672,27 @@ def render_tx_panel_lines(
             BG_BADGE_WARN if ui.fec else BG_BADGE_IDLE,
             use_color=use_color,
         )
-    gap_w = max(1, inner_w - display_width(title_txt) - display_width(fec_pill))
-    title_row = f"{title_txt}{' ' * gap_w}{fec_pill}"
+    band_obj = band_from_frequency_mode(ui.mode)
+    short_tag = "ULTRA" if band_obj.name == "ultrasonic" else band_obj.name.upper()
+    band_short = (
+        f"{short_tag} {band_obj.f0 / 1000:.1f}/{band_obj.f1 / 1000:.1f}k"
+        if (band_obj.f0 >= 10000 or band_obj.f1 >= 10000 or compact)
+        else f"{short_tag} {band_obj.f0:.0f}/{band_obj.f1:.0f}Hz"
+    )
+    band_pill = badge(
+        band_short,
+        FG_MATRIX if band_obj.audible else FG_CYAN,
+        BG_BADGE_OK if band_obj.audible else BG_BADGE_LOCK,
+        use_color=use_color,
+    )
+    right_pills = fec_pill if compact else f"{band_pill} {fec_pill}"
+    gap_w = max(1, inner_w - display_width(title_txt) - display_width(right_pills))
+    title_row = f"{title_txt}{' ' * gap_w}{right_pills}"
 
+    aud_tag = "audible" if band_obj.audible else "near-inaudible"
     carrier_row = (
-        f"{paint('CARRIER:', FG_SLATE, use_color=use_color)} "
-        f"{paint(ui.mode.label, BOLD, FG_CYAN, use_color=use_color)} "
+        f"{paint('BAND   :', FG_SLATE, use_color=use_color)} "
+        f"{paint(f'{band_obj.name.upper()} ({band_obj.f0:.0f}/{band_obj.f1:.0f} Hz, {aud_tag})', BOLD, FG_CYAN, use_color=use_color)} "
         f"{paint('|', FG_SLATE, use_color=use_color)} "
         f"{paint(f'{baud:.1f}bps ({ui.bit_ms}ms)', FG_MID, use_color=use_color)} "
         f"{paint('|', FG_SLATE, use_color=use_color)} "
@@ -706,7 +730,7 @@ def render_tx_panel_lines(
         use_color=use_color,
     )
 
-    cmd_list = [":audible", ":high", ":profile", ":fec [on|off]", ":cal", ":status", ":clear", ":help", ":quit"]
+    cmd_list = [":band", ":audible", ":mid", ":high", ":profile", ":fec [on|off]", ":cal", ":status", ":clear", ":help", ":quit"]
     cmd_tokens = [paint(c, FG_AMBER, use_color=use_color) for c in cmd_list]
     cmd_prefix = paint("CMDS   : ", FG_SLATE, use_color=use_color)
     cmd_rows_inner = _join_wrapped_tokens(

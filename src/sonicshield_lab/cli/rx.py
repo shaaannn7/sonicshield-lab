@@ -45,6 +45,7 @@ from sonicshield_lab.core.bands import (
     band_from_frequency_mode,
     collect_band_warnings,
     resolve_rx_bands,
+    spectrum_visual_bounds,
 )
 from sonicshield_lab.core.link import (
     GOOD_SNR,
@@ -87,6 +88,7 @@ from sonicshield_lab.tui.ui_kit import (
     FG_SLATE,
     RESET,
     SCAN_FRAMES,
+    NonBlockingKeyReader,
     badge,
     box_bot,
     box_row,
@@ -105,6 +107,7 @@ from sonicshield_lab.tui.ui_kit import (
     paint,
     printable_text,
     snr_to_db,
+    tone_marker_columns,
     wrap_text,
     zoned_meter,
 )
@@ -219,6 +222,82 @@ class ReceiverUiState:
     mf_chunk_total: int = 1
     mf_chunks_seen: int = 0
     _mf_seen_map: dict[tuple[int, int], set[int]] = field(default_factory=dict)
+    band_cycle_key: str = "auto"
+    configured_band_label: str = "AUTO [16.2/7.2/1.8k]"
+    sample_rate: int = 48000
+    custom_band: Band | None = None
+
+
+RX_CYCLE_ORDER: tuple[str, ...] = ("auto", "audible", "mid", "ultrasonic")
+
+
+def format_rx_band_header(bands: list[Band], key: str | None = None) -> str:
+    """Format concise active RX band + tone frequencies for the HUD header."""
+    if not bands:
+        return "AUTO"
+    if len(bands) > 1 or key == "auto":
+        short = "+".join(
+            ("ULT" if b.name == "ultrasonic" else b.name[:3].upper()) for b in bands
+        )
+        return f"AUTO [{short}]"
+    b = bands[0]
+    if b.f0 >= 10000.0 or b.f1 >= 10000.0:
+        return f"{b.name.upper()} {b.f0 / 1000:.1f}/{b.f1 / 1000:.1f}k"
+    return f"{b.name.upper()} {b.f0:.0f}/{b.f1:.0f}Hz"
+
+
+def next_rx_band_key(current_key: str, *, custom_band: Band | None = None) -> str:
+    """Advance live RX band selection through presets (and custom if configured)."""
+    order = list(RX_CYCLE_ORDER)
+    if custom_band is not None:
+        order.append("custom")
+    norm = current_key.strip().lower()
+    if norm == "high":
+        norm = "ultrasonic"
+    elif norm == "normal":
+        norm = "audible"
+    if norm not in order:
+        return order[0]
+    return order[(order.index(norm) + 1) % len(order)]
+
+
+def cycle_rx_band(
+    ui: ReceiverUiState,
+    demod: StreamDemodulator,
+    *,
+    legacy_high_name: bool = False,
+) -> list[Band]:
+    """Cycle the active RX band live, reconfiguring demodulators and HUD state."""
+    nxt = next_rx_band_key(ui.band_cycle_key, custom_band=ui.custom_band)
+    if nxt == "custom" and ui.custom_band is not None:
+        new_bands = resolve_rx_bands(
+            None,
+            f0=ui.custom_band.f0,
+            f1=ui.custom_band.f1,
+            sample_rate=demod.sample_rate,
+            bit_ms=demod.bit_ms,
+            emit_warnings=False,
+        )
+    else:
+        new_bands = resolve_rx_bands(
+            nxt,
+            sample_rate=demod.sample_rate,
+            bit_ms=demod.bit_ms,
+            emit_warnings=False,
+        )
+    new_modes = [b.to_frequency_mode(legacy_high_name=legacy_high_name) for b in new_bands]
+    demod.reconfigure_modes(new_modes)
+    ui.band_cycle_key = nxt
+    ui.configured_band_label = format_rx_band_header(new_bands, nxt)
+    ui.active_mode_name = ""
+    if ui.status_tone == "locked":
+        ui.status_tone = "idle"
+        ui.status_text = f"BAND SWITCHED -> {ui.configured_band_label}"
+    keep_keys = {m.name for m in new_modes}
+    ui.waterfall = {k: v for k, v in ui.waterfall.items() if k in keep_keys}
+    ui.score_trace = {k: v for k, v in ui.score_trace.items() if k in keep_keys}
+    log_audit(ui, "BAND", f"Live cycle -> {ui.configured_band_label}")
+    return new_bands
 
 
 def update_level(
@@ -431,7 +510,11 @@ def render_band_lines(
     is_dimmed = is_locked_state and not is_active
     is_hot = (not is_dimmed) and m.snr >= 2.2
 
-    raw_tag = "HIGH" if m.mode.name == "high" else m.mode.name.upper()
+    raw_tag = (
+        "HIGH"
+        if m.mode.name == "high"
+        else ("ULTRA" if m.mode.name == "ultrasonic" else m.mode.name.upper())
+    )
     tag = raw_tag[:4] if compact else raw_tag[:7]
     e_sum = m.e0 + m.e1 + 1e-9
     p0 = m.e0 / e_sum
@@ -479,7 +562,11 @@ def render_band_lines(
         f"{band_pill}"
     )
     spec_w = max(8, min(36, inner_w - display_width(prefix_r1) - display_width(spec_lbl) - 2 - display_width(suffix_r1)))
-    spec_graph = format_color_spectrum(m.spectrum_bins, spec_w, use_color=use_color, dimmed=is_dimmed)
+    vis_low, vis_high = spectrum_visual_bounds(m.mode.f0, m.mode.f1, ui.sample_rate)
+    marker_cols = tone_marker_columns(m.mode.f0, m.mode.f1, vis_low=vis_low, vis_high=vis_high, width=spec_w)
+    spec_graph = format_color_spectrum(
+        m.spectrum_bins, spec_w, use_color=use_color, dimmed=is_dimmed, marker_cols=marker_cols
+    )
     row1 = f"{prefix_r1}{spec_lbl}[{spec_graph}]{suffix_r1}"
 
     meter_w = 6 if compact else (8 if inner_w < 84 else 11)
@@ -519,7 +606,9 @@ def render_band_lines(
         wf_prefix_len = display_width(prefix_r1) + display_width(spec_lbl)
         for idx in range(wf_rows):
             bins = wf_hist[idx] if idx < len(wf_hist) else []
-            wf_bar = format_waterfall_row(bins, spec_w, use_color=use_color, dimmed=is_dimmed)
+            wf_bar = format_waterfall_row(
+                bins, spec_w, use_color=use_color, dimmed=is_dimmed, marker_cols=marker_cols
+            )
             lbl_txt = f"{indent}WF-{idx + 1}"
             pad_to_spec = max(1, wf_prefix_len - len(lbl_txt))
             lbl = paint(lbl_txt, FG_DIM_BAND if is_dimmed else FG_SLATE, use_color=use_color) + (" " * pad_to_spec)
@@ -932,6 +1021,7 @@ class HudRenderer:
         warn_rows = 1 if ui.level_warn else 0
 
         # Base vertical cost (borders + header + status + mic + bands + payload + integrity + log rule + footer):
+        ui.sample_rate = self.sample_rate
         base_lines = 14 + warn_rows + (2 * num_bands)
         avail_extra = max(0, rows - base_lines)
 
@@ -966,8 +1056,9 @@ class HudRenderer:
         clock_str = datetime.now().strftime("%H:%M:%S")
         baud = 1000.0 / self.bit_ms
 
+        band_hdr = ui.configured_band_label
         if compact or inner_w < 72:
-            title_left = paint("◈ AIRGAP-SIGINT // FSK", BOLD, FG_MATRIX, use_color=use_color)
+            title_left = paint(f"◈ RX [{band_hdr}]", BOLD, FG_MATRIX, use_color=use_color)
             title_right = paint(f"UP {uptime_str}  {clock_str}", FG_MID, use_color=use_color)
             info_row = (
                 f"{paint('SRC:', FG_SLATE, use_color=use_color)}{paint(self.backend_label, FG_CYAN, use_color=use_color)} "
@@ -977,7 +1068,7 @@ class HudRenderer:
             )
         elif inner_w < 86:
             title_left = paint(
-                "◈ AIRGAP-SIGINT // ACOUSTIC RECEIVER",
+                f"◈ AIRGAP-RX [{band_hdr}]",
                 BOLD,
                 FG_MATRIX,
                 use_color=use_color,
@@ -996,7 +1087,7 @@ class HudRenderer:
             )
         else:
             title_left = paint(
-                "◈ AIRGAP-SIGINT // ACOUSTIC PROJECTOR RECEIVER",
+                f"◈ AIRGAP-SIGINT // BAND: {band_hdr}",
                 BOLD,
                 FG_MATRIX,
                 use_color=use_color,
@@ -1140,11 +1231,11 @@ class HudRenderer:
         lines.append(box_bot(width, border_fg=frame_border_fg, use_color=self.use_color))
 
         if width >= 92:
-            footer_text = " [CTRL+C] QUIT  |  --check LINK TEST  |  TIP: DISABLE MIC NOISE SUPPRESSION FOR 16+ kHz "
+            footer_text = " [B] CYCLE BAND | [CTRL+C] QUIT | --check LINK TEST | TIP: DISABLE MIC NOISE SUPPRESSION FOR 16+ kHz "
         elif width >= 68:
-            footer_text = " [CTRL+C] QUIT | TIP: DISABLE MIC NOISE SUPPRESSION FOR 16+ kHz "
+            footer_text = " [B] BAND | [CTRL+C] QUIT | TIP: DISABLE MIC NOISE SUPPRESSION FOR 16+ kHz "
         else:
-            footer_text = " [CTRL+C] QUIT | NO MIC AI NOISE SUPPRESSION "
+            footer_text = " [B] BAND | [CTRL+C] QUIT | NO MIC AI NOISE SUPP "
         lines.append(paint(clip_ansi(footer_text, width), FG_AMBER, use_color=self.use_color))
         return lines
 
@@ -1585,10 +1676,16 @@ def run_live_capture(
             else source.open_stream(demod.sample_rate, chunk_samples)
         )
         cap = stack.enter_context(ctx)
+        key_reader = stack.enter_context(NonBlockingKeyReader()) if hud is not None else None
         try:
             for raw in cap.raw_chunks():
                 if recorder is not None:
                     recorder.writeframes(raw)
+                if hud is not None and key_reader is not None and key_reader.poll_key() == "b":
+                    cycle_rx_band(ui, demod)
+                    metrics_list = [d.latest_metrics for d in demod.demodulators]
+                    hud.render(ui, metrics_list)
+                    last_draw = time.monotonic()
                 pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
                 now = time.monotonic()
                 update_level(ui, pcm, live=True, now=now)
@@ -1865,7 +1962,20 @@ def _run(args: argparse.Namespace) -> int:
 
     auth_key = resolve_auth_key(args)
     modes = resolve_modes(args)
-    ui = ReceiverUiState(auth_enabled=auth_key is not None)
+    resolved_bands: list[Band] = list(getattr(args, "_resolved_bands", []))
+    band_key = getattr(args, "band", None) or ("auto" if len(modes) > 1 else modes[0].name)
+    custom_band = resolved_bands[0] if (len(resolved_bands) == 1 and resolved_bands[0].name == "custom") else None
+    ui = ReceiverUiState(
+        auth_enabled=auth_key is not None,
+        sample_rate=args.sample_rate,
+        band_cycle_key=band_key,
+        configured_band_label=(
+            format_rx_band_header(resolved_bands, band_key)
+            if resolved_bands
+            else format_rx_band_header([band_from_frequency_mode(m) for m in modes], band_key)
+        ),
+        custom_band=custom_band,
+    )
 
     if args.check:
         return run_link_check(args, modes, ui)

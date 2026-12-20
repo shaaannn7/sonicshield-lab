@@ -19,6 +19,7 @@ from sonicshield_lab.core.bands import (
     DEFAULT_SAMPLE_RATE,
     FrequencyMode,
     build_mode_presets,
+    spectrum_visual_bounds,
 )
 
 logger = logging.getLogger(__name__)
@@ -864,8 +865,7 @@ class BandDemodulator:
             & (np.abs(freqs - mode.f1) > excl_hz)
         )
 
-        vis_low = max(100.0, min(mode.f0, mode.f1) - 0.5 * abs(mode.f1 - mode.f0))
-        vis_high = min(sample_rate * 0.49, max(mode.f0, mode.f1) + 0.5 * abs(mode.f1 - mode.f0))
+        vis_low, vis_high = spectrum_visual_bounds(mode.f0, mode.f1, sample_rate)
         edges = np.linspace(vis_low, vis_high, spectrum_bars + 1)
         self._vis_masks = [
             (freqs >= edges[i]) & (freqs <= edges[i + 1]) for i in range(spectrum_bars)
@@ -1608,6 +1608,8 @@ class StreamDemodulator:
             raise ValueError("At least one FrequencyMode is required")
         self.sample_rate = sample_rate
         self.bit_ms = bit_ms
+        self.snr_threshold = snr_threshold
+        self.spectrum_bars = spectrum_bars
         self.exclusive_lock = exclusive_lock
         self.auth_key = auth_key
         self.replay_guard = ReplayGuard() if replay_guard is None else replay_guard
@@ -1620,18 +1622,28 @@ class StreamDemodulator:
         self._hann = np.hanning(self.win_samples)
         self._buffer = np.zeros(0, dtype=np.float64)
         self._locked_demod: BandDemodulator | None = None
-        self.demodulators = [
+        self.demodulators = self._build_demodulators(modes)
+
+    def _build_demodulators(self, modes: list[FrequencyMode]) -> list[BandDemodulator]:
+        return [
             BandDemodulator(
                 mode,
-                sample_rate=sample_rate,
-                bit_ms=bit_ms,
-                snr_threshold=snr_threshold,
-                spectrum_bars=spectrum_bars,
-                auth_key=auth_key,
+                sample_rate=self.sample_rate,
+                bit_ms=self.bit_ms,
+                snr_threshold=self.snr_threshold,
+                spectrum_bars=self.spectrum_bars,
+                auth_key=self.auth_key,
                 replay_guard=self.replay_guard,
             )
             for mode in modes
         ]
+
+    def reconfigure_modes(self, modes: list[FrequencyMode]) -> None:
+        """Replace active band demodulators live while preserving buffer and replay state."""
+        if not modes:
+            raise ValueError("At least one FrequencyMode is required")
+        self._locked_demod = None
+        self.demodulators = self._build_demodulators(modes)
 
     def feed(self, samples: np.ndarray) -> list[ReceiverEvent]:
         """Feed mono float64 samples in [-1, 1] and return all decoded events."""

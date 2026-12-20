@@ -485,6 +485,10 @@ class AcousticMonitor:
     ) -> None:
         self.sample_rate = sample_rate
         self.decode_protocol = decode_protocol
+        self.confidence_threshold = confidence_threshold
+        self.cooldown_sec = cooldown_sec
+        self.decode_bit_ms = decode_bit_ms
+        self.auth_key = auth_key
         self.win_samples = max(256, round(sample_rate * 0.016))
         self.hop_samples = max(128, round(sample_rate * 0.008))
         self._hann = np.hanning(self.win_samples)
@@ -524,6 +528,28 @@ class AcousticMonitor:
                 replay_guard=ReplayGuard(),
             )
         self._recent_decoded: deque[tuple[str, ReceiverEvent]] = deque(maxlen=8)
+
+    def reconfigure_bands(
+        self,
+        *,
+        scan_bands: tuple[BandScanSpec, ...] | None = None,
+        decode_modes: list[FrequencyMode] | None = None,
+    ) -> None:
+        """Update active scan regions and/or protocol demodulators live."""
+        if scan_bands is not None:
+            self.detectors = [
+                BandFskDetector(
+                    spec,
+                    sample_rate=self.sample_rate,
+                    win_samples=self.win_samples,
+                    hop_samples=self.hop_samples,
+                    confidence_threshold=self.confidence_threshold,
+                    cooldown_sec=self.cooldown_sec,
+                )
+                for spec in scan_bands
+            ]
+        if self.demodulator is not None and decode_modes:
+            self.demodulator.reconfigure_modes(decode_modes)
 
     def feed(self, samples: np.ndarray) -> list[MonitorAlert]:
         """Feed mono float64 samples in [-1, 1] and return any newly triggered alerts."""

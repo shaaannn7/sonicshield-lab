@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
 import re
+import select
+import sys
 import unicodedata
 from collections.abc import Iterable
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Named Color Tokens (Obsidian / Phosphor SIGINT high-contrast projector palette)
@@ -312,22 +317,67 @@ def _heat_fg(norm: float, *, dimmed: bool = False) -> str:
     return FG_SLATE
 
 
+def tone_marker_columns(
+    f0: float,
+    f1: float,
+    *,
+    vis_low: float,
+    vis_high: float,
+    width: int,
+) -> tuple[int, int]:
+    """Return 0-based ``(col0, col1)`` indices marking ``f0`` and ``f1`` within ``width``."""
+    if width <= 1:
+        return (0, 0)
+    span = max(1e-6, float(vis_high) - float(vis_low))
+    c0 = max(0, min(width - 1, int(round(((float(f0) - float(vis_low)) / span) * (width - 1)))))
+    c1 = max(0, min(width - 1, int(round(((float(f1) - float(vis_low)) / span) * (width - 1)))))
+    if c0 == c1:
+        c1 = min(width - 1, c0 + 1) if c0 + 1 < width else max(0, c0 - 1)
+    return (c0, c1)
+
+
+def _marker_styles(
+    col: int,
+    marker_cols: tuple[int, int] | None,
+    *,
+    use_color: bool,
+    dimmed: bool,
+) -> tuple[bool, str]:
+    if marker_cols is None:
+        return False, ""
+    c0, c1 = marker_cols
+    if col == c0:
+        if not use_color or dimmed:
+            return True, ""
+        return True, f"{BG_BADGE_OK}{FG_MATRIX}"
+    if col == c1:
+        if not use_color or dimmed:
+            return True, ""
+        return True, f"{BG_BADGE_LOCK}{FG_CYAN}"
+    return False, ""
+
+
 def format_color_spectrum(
     bins: list[float],
     width: int,
     *,
     use_color: bool = True,
     dimmed: bool = False,
+    marker_cols: tuple[int, int] | None = None,
 ) -> str:
-    """Render a heat-colored single-row FFT spectrum bar graph."""
+    """Render a heat-colored single-row FFT spectrum bar graph with optional f0/f1 markers."""
     sampled = resample_bins(bins, width)
     max_idx = len(SPECTRUM_GLYPHS) - 1
     parts: list[str] = []
-    for val in sampled:
+    for col, val in enumerate(sampled):
         idx = max(0, min(max_idx, int(round(val * max_idx))))
-        glyph = SPECTRUM_GLYPHS[idx]
+        marked, mark_style = _marker_styles(col, marker_cols, use_color=use_color, dimmed=dimmed)
+        glyph = "╵" if (marked and idx == 0) else SPECTRUM_GLYPHS[idx]
         if use_color:
-            parts.append(f"{_heat_fg(val, dimmed=dimmed)}{glyph}")
+            if mark_style:
+                parts.append(f"{mark_style}{glyph}{RESET}")
+            else:
+                parts.append(f"{_heat_fg(val, dimmed=dimmed)}{glyph}")
         else:
             parts.append(glyph)
     if use_color:
@@ -341,21 +391,89 @@ def format_waterfall_row(
     *,
     use_color: bool = True,
     dimmed: bool = False,
+    marker_cols: tuple[int, int] | None = None,
 ) -> str:
-    """Render one horizontal spectral waterfall slice using shaded blocks."""
+    """Render one horizontal spectral waterfall slice with optional f0/f1 markers."""
     sampled = resample_bins(bins, width)
     max_idx = len(WATERFALL_GLYPHS) - 1
     parts: list[str] = []
-    for val in sampled:
+    for col, val in enumerate(sampled):
         idx = max(0, min(max_idx, int(round(val * max_idx))))
-        glyph = WATERFALL_GLYPHS[idx]
-        if use_color and idx > 0:
-            parts.append(f"{_heat_fg(val, dimmed=dimmed)}{glyph}")
+        marked, mark_style = _marker_styles(col, marker_cols, use_color=use_color, dimmed=dimmed)
+        glyph = "┆" if (marked and idx == 0) else WATERFALL_GLYPHS[idx]
+        if use_color and (idx > 0 or mark_style):
+            if mark_style:
+                parts.append(f"{mark_style}{glyph}{RESET}")
+            else:
+                parts.append(f"{_heat_fg(val, dimmed=dimmed)}{glyph}")
         else:
             parts.append(glyph)
     if use_color:
         parts.append(RESET)
     return "".join(parts)
+
+
+class NonBlockingKeyReader:
+    """Safe non-blocking single-key TTY reader; complete no-op when stdin is not a TTY."""
+
+    def __init__(self) -> None:
+        self._fd: int | None = None
+        self._old_attrs: Any = None
+        self._win32 = sys.platform == "win32"
+
+    def __enter__(self) -> NonBlockingKeyReader:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return self
+        if os.name == "posix":
+            try:
+                import termios
+                import tty
+
+                fd = sys.stdin.fileno()
+                old = termios.tcgetattr(fd)
+                tty.setcbreak(fd)
+                self._fd = fd
+                self._old_attrs = old
+            except (OSError, ImportError, AttributeError):
+                self._fd = None
+                self._old_attrs = None
+        return self
+
+    def poll_key(self) -> str | None:
+        """Return lowercase single keypress if buffered on an interactive TTY, else None."""
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return None
+        if self._win32:  # pragma: no cover - Windows-only console path
+            try:
+                import msvcrt
+
+                if msvcrt.kbhit():  # type: ignore[attr-defined]
+                    ch = msvcrt.getwch()  # type: ignore[attr-defined]
+                    return ch.lower() if isinstance(ch, str) else None
+            except OSError:
+                return None
+            return None
+        if self._fd is None:
+            return None
+        try:
+            ready, _, _ = select.select([self._fd], [], [], 0.0)
+            if not ready:
+                return None
+            raw = os.read(self._fd, 1)
+            if not raw:
+                return None
+            return raw.decode("utf-8", errors="ignore").lower()
+        except OSError:
+            return None
+
+    def __exit__(self, *_: object) -> None:
+        if self._fd is not None and self._old_attrs is not None and os.name == "posix":
+            with contextlib.suppress(OSError, ImportError):
+                import termios
+
+                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old_attrs)
+        self._fd = None
+        self._old_attrs = None
 
 
 def format_scope_trace(
