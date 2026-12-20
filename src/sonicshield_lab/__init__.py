@@ -3,6 +3,19 @@
 from __future__ import annotations
 
 from sonicshield_lab.config import SonicShieldConfig, default_config_path, load_config, save_config
+from sonicshield_lab.core.bands import (
+    BAND_ALIASES,
+    BAND_PRESETS,
+    Band,
+    band_from_frequency_mode,
+    band_name_for_tones,
+    band_to_frequency_mode,
+    canonical_band_name,
+    min_tone_separation_hz,
+    resolve_band,
+    resolve_rx_bands,
+    validate_band_frequencies,
+)
 from sonicshield_lab.core.modem import (
     DEFAULT_BIT_MS,
     DEFAULT_SAMPLE_RATE,
@@ -52,6 +65,9 @@ from sonicshield_lab.logging_config import configure_logging
 __version__ = "0.2.0"
 
 __all__ = [
+    "BAND_ALIASES",
+    "BAND_PRESETS",
+    "Band",
     "BandDemodulator",
     "BandMetrics",
     "DEFAULT_BIT_MS",
@@ -79,6 +95,10 @@ __all__ = [
     "V3_MAX_PAYLOAD",
     "V3_MF_MAX_PAYLOAD",
     "__version__",
+    "band_from_frequency_mode",
+    "band_name_for_tones",
+    "band_to_frequency_mode",
+    "canonical_band_name",
     "configure_logging",
     "crc8",
     "crc16_ccitt",
@@ -93,11 +113,15 @@ __all__ = [
     "fec_parity_len",
     "frame_layout",
     "load_config",
+    "min_tone_separation_hz",
     "read_wav",
+    "resolve_band",
+    "resolve_rx_bands",
     "rs_decode",
     "rs_encode",
     "save_config",
     "synthesize_calibration_samples",
     "synthesize_fsk_samples",
+    "validate_band_frequencies",
     "write_wav",
 ]

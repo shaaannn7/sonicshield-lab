@@ -17,9 +17,9 @@ from typing import Any
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from sonicshield_lab.core.bands import resolve_rx_bands
 from sonicshield_lab.core.modem import (
     DEFAULT_SAMPLE_RATE,
-    MODE_PRESETS,
     FrequencyMode,
     ReceiverEvent,
     ReplayGuard,
@@ -504,10 +504,18 @@ class AcousticMonitor:
 
         self.demodulator: StreamDemodulator | None = None
         if decode_protocol:
-            modes = decode_modes if decode_modes is not None else [
-                MODE_PRESETS["high"],
-                MODE_PRESETS["audible"],
-            ]
+            if decode_modes is not None:
+                modes = decode_modes
+            else:
+                modes = [
+                    band.to_frequency_mode(legacy_high_name=True)
+                    for band in resolve_rx_bands(
+                        "auto",
+                        sample_rate=sample_rate,
+                        bit_ms=decode_bit_ms,
+                        emit_warnings=False,
+                    )
+                ]
             self.demodulator = StreamDemodulator(
                 modes,
                 sample_rate=sample_rate,

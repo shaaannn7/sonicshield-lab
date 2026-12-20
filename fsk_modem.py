@@ -9,6 +9,19 @@ _SRC = Path(__file__).resolve().parent / "src"
 if _SRC.is_dir() and str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from sonicshield_lab.core.bands import (  # noqa: E402, F401
+    BAND_ALIASES,
+    BAND_PRESETS,
+    Band,
+    band_from_frequency_mode,
+    band_name_for_tones,
+    band_to_frequency_mode,
+    canonical_band_name,
+    min_tone_separation_hz,
+    resolve_band,
+    resolve_rx_bands,
+    validate_band_frequencies,
+)
 from sonicshield_lab.core.modem import (  # noqa: E402, F401
     DEFAULT_BIT_MS,
     DEFAULT_SAMPLE_RATE,
@@ -71,6 +84,9 @@ from sonicshield_lab.core.modem import (  # noqa: E402, F401
 )
 
 __all__ = [
+    "BAND_ALIASES",
+    "BAND_PRESETS",
+    "Band",
     "BandDemodulator",
     "BandMetrics",
     "DEFAULT_BIT_MS",
@@ -107,8 +123,12 @@ __all__ = [
     "StreamDemodulator",
     "V3_MAX_PAYLOAD",
     "V3_MF_MAX_PAYLOAD",
+    "band_from_frequency_mode",
+    "band_name_for_tones",
+    "band_to_frequency_mode",
     "bits_to_byte",
     "bytes_to_bits",
+    "canonical_band_name",
     "compute_spectrum_mag",
     "compute_timing",
     "crc8",
@@ -123,10 +143,14 @@ __all__ = [
     "fec_parity_len",
     "float_to_pcm16",
     "frame_layout",
+    "min_tone_separation_hz",
     "read_wav",
+    "resolve_band",
+    "resolve_rx_bands",
     "rs_decode",
     "rs_encode",
     "synthesize_calibration_samples",
     "synthesize_fsk_samples",
+    "validate_band_frequencies",
     "write_wav",
 ]

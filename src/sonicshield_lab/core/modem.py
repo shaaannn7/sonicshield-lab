@@ -14,11 +14,16 @@ from pathlib import Path
 
 import numpy as np
 
+from sonicshield_lab.core.bands import (
+    DEFAULT_BIT_MS,
+    DEFAULT_SAMPLE_RATE,
+    FrequencyMode,
+    build_mode_presets,
+)
+
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_SAMPLE_RATE = 48000
-DEFAULT_BIT_MS = 50
 STEPS_PER_BIT = 10
 
 SYNC_PREAMBLE = (0xAA, 0xAA)
@@ -96,30 +101,7 @@ PROFILE_PRESETS: dict[str, SignalProfile] = {
 }
 
 
-@dataclass(frozen=True)
-class FrequencyMode:
-    """Frequency pair and descriptive label for an FSK channel."""
-
-    name: str
-    label: str
-    f0: float
-    f1: float
-
-
-MODE_PRESETS: dict[str, FrequencyMode] = {
-    "audible": FrequencyMode(
-        name="audible",
-        label="Audible Modem (1.8 / 2.6 kHz)",
-        f0=1800.0,
-        f1=2600.0,
-    ),
-    "high": FrequencyMode(
-        name="high",
-        label="High-Freq Stage (16.2 / 17.2 kHz)",
-        f0=16200.0,
-        f1=17200.0,
-    ),
-}
+MODE_PRESETS: dict[str, FrequencyMode] = build_mode_presets()
 
 
 def crc8(data: bytes, poly: int = 0x07, init: int = 0x00) -> int:
