@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import sys
 from dataclasses import asdict, dataclass, field
@@ -15,7 +16,15 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib  # type: ignore[no-redef]
 
-from sonicshield_lab.core.modem import PROFILE_PRESETS
+from sonicshield_lab.core.bands import (
+    AUDIBLE_MAX_HZ,
+    Band,
+    band_from_frequency_mode,
+    canonical_band_name,
+    resolve_band,
+    resolve_rx_bands,
+)
+from sonicshield_lab.core.modem import MODE_PRESETS, PROFILE_PRESETS
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +38,9 @@ class ModemConfig:
     """Modem signal and carrier defaults."""
 
     mode: str = "audible"
+    band: str = ""
+    f0: float | None = None
+    f1: float | None = None
     sample_rate: int = 48000
     bit_ms: int = 50
     fec: bool = False
@@ -94,12 +106,48 @@ class SonicShieldConfig:
 
     def validate(self) -> SonicShieldConfig:
         """Validate configuration field types and safe bounds."""
-        if self.modem.mode not in ("audible", "high", "auto"):
-            raise ValueError(f"modem.mode must be 'audible', 'high', or 'auto' (got {self.modem.mode!r})")
-        if not 8000 <= self.modem.sample_rate <= 192000:
+        if self.modem.mode not in ("audible", "mid", "high", "auto"):
+            raise ValueError(
+                f"modem.mode must be 'audible', 'mid', 'high', or 'auto' (got {self.modem.mode!r})"
+            )
+        if isinstance(self.modem.sample_rate, bool) or not 8000 <= self.modem.sample_rate <= 192000:
             raise ValueError(f"modem.sample_rate must be 8000..192000 (got {self.modem.sample_rate})")
-        if not 20 <= self.modem.bit_ms <= 500:
+        if isinstance(self.modem.bit_ms, bool) or not 20 <= self.modem.bit_ms <= 500:
             raise ValueError(f"modem.bit_ms must be 20..500 (got {self.modem.bit_ms})")
+        has_f0 = self.modem.f0 is not None
+        has_f1 = self.modem.f1 is not None
+        raw_band = self.modem.band.strip().lower() if isinstance(self.modem.band, str) else ""
+        if not isinstance(self.modem.band, str):
+            raise ValueError(f"modem.band must be a string (got {self.modem.band!r})")
+        if raw_band and raw_band != "custom" and (has_f0 or has_f1):
+            raise ValueError("modem.band preset cannot be combined with modem.f0/modem.f1")
+        if raw_band == "custom" and not (has_f0 and has_f1):
+            raise ValueError("modem.band='custom' requires both modem.f0 and modem.f1")
+        if has_f0 or has_f1:
+            resolve_band(
+                name=None,
+                f0=self.modem.f0,
+                f1=self.modem.f1,
+                sample_rate=self.modem.sample_rate,
+                bit_ms=self.modem.bit_ms,
+                emit_warnings=False,
+            )
+        elif raw_band:
+            canon = canonical_band_name(raw_band)
+            if canon == "auto":
+                resolve_rx_bands(
+                    "auto",
+                    sample_rate=self.modem.sample_rate,
+                    bit_ms=self.modem.bit_ms,
+                    emit_warnings=False,
+                )
+            else:
+                resolve_band(
+                    canon,
+                    sample_rate=self.modem.sample_rate,
+                    bit_ms=self.modem.bit_ms,
+                    emit_warnings=False,
+                )
         if self.modem.profile not in ("", *PROFILE_PRESETS):
             raise ValueError(
                 f"modem.profile must be '' or one of {sorted(PROFILE_PRESETS)} (got {self.modem.profile!r})"
@@ -114,8 +162,10 @@ class SonicShieldConfig:
             raise ValueError(f"rx.snr must be 1.0..20.0 (got {self.rx.snr})")
         if not 3 <= self.rx.check_seconds <= 300:
             raise ValueError(f"rx.check_seconds must be 3..300 (got {self.rx.check_seconds})")
-        if self.monitor.scan not in ("all", "audible", "ultrasonic"):
-            raise ValueError(f"monitor.scan must be 'all', 'audible', or 'ultrasonic' (got {self.monitor.scan!r})")
+        if self.monitor.scan not in ("all", "audible", "mid", "ultrasonic"):
+            raise ValueError(
+                f"monitor.scan must be 'all', 'audible', 'mid', or 'ultrasonic' (got {self.monitor.scan!r})"
+            )
         if not 0.2 <= self.monitor.confidence <= 0.99:
             raise ValueError(f"monitor.confidence must be 0.20..0.99 (got {self.monitor.confidence})")
         if not 0.2 <= self.monitor.cooldown <= 60.0:
@@ -125,6 +175,29 @@ class SonicShieldConfig:
         if not 1 <= self.web.port <= 65535:
             raise ValueError(f"web.port must be 1..65535 (got {self.web.port})")
         return self
+
+    def resolved_band_defaults(self, *, for_rx: bool = False) -> tuple[str | None, float | None, float | None]:
+        """Return effective ``(band_name, f0, f1)`` defaults from config."""
+        if self.modem.f0 is not None or self.modem.f1 is not None:
+            return None, self.modem.f0, self.modem.f1
+        raw_band = self.modem.band.strip().lower()
+        if raw_band and raw_band != "custom":
+            return raw_band, None, None
+        raw_mode = self.modem.mode.strip().lower()
+        if raw_mode == "auto":
+            return ("auto" if for_rx else "audible"), None, None
+        if raw_mode in MODE_PRESETS:
+            b: Band = band_from_frequency_mode(MODE_PRESETS[raw_mode])
+            return b.name, None, None
+        return ("auto" if for_rx else "audible"), None, None
+
+    @property
+    def modem_is_audible_default(self) -> bool:
+        """Return whether resolved default config band is audible (< 14 kHz)."""
+        bname, f0, f1 = self.resolved_band_defaults(for_rx=False)
+        if f0 is not None and f1 is not None:
+            return max(f0, f1) < AUDIBLE_MAX_HZ
+        return bname not in ("high", "ultrasonic")
 
 
 def default_config_dir() -> Path:
@@ -173,14 +246,29 @@ def _parse_float(raw: Any, field_name: str) -> float:
     if isinstance(raw, bool):
         raise ValueError(f"{field_name} must be a number, got {raw!r}")
     try:
-        return float(raw)
+        val = float(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field_name} must be a number, got {raw!r}") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"{field_name} must be finite, got {raw!r}")
+    return val
 
 
 def _apply_toml_mapping(cfg: SonicShieldConfig, data: dict[str, Any]) -> None:
     modem = data.get("modem", {})
     if isinstance(modem, dict):
+        toml_has_band = "band" in modem
+        toml_has_f0 = "f0" in modem
+        toml_has_f1 = "f1" in modem
+        if toml_has_band:
+            band_raw = modem["band"]
+            if not isinstance(band_raw, str):
+                raise ValueError(f"modem.band must be a string (got {band_raw!r})")
+            cfg.modem.band = band_raw.strip().lower()
+        if toml_has_f0:
+            cfg.modem.f0 = _parse_float(modem["f0"], "modem.f0")
+        if toml_has_f1:
+            cfg.modem.f1 = _parse_float(modem["f1"], "modem.f1")
         if "mode" in modem:
             cfg.modem.mode = str(modem["mode"]).strip().lower()
         if "sample_rate" in modem:
@@ -241,7 +329,33 @@ def _apply_toml_mapping(cfg: SonicShieldConfig, data: dict[str, Any]) -> None:
 
 def _apply_env_overrides(cfg: SonicShieldConfig) -> None:
     env = os.environ
-    if "SONICSHIELD_MODE" in env:
+    env_band = "SONICSHIELD_BAND" in env
+    env_mode = "SONICSHIELD_MODE" in env
+    env_f0 = "SONICSHIELD_F0" in env
+    env_f1 = "SONICSHIELD_F1" in env
+
+    if env_band:
+        raw_band = env["SONICSHIELD_BAND"].strip().lower()
+        if not raw_band:
+            raise ValueError("SONICSHIELD_BAND must not be empty")
+        if raw_band != "custom" and (env_f0 or env_f1):
+            raise ValueError("SONICSHIELD_BAND preset cannot be combined with SONICSHIELD_F0/SONICSHIELD_F1")
+        cfg.modem.band = raw_band
+        if raw_band != "custom":
+            cfg.modem.f0 = None
+            cfg.modem.f1 = None
+    elif env_f0 or env_f1:
+        cfg.modem.band = "custom"
+    elif env_mode:
+        cfg.modem.band = ""
+        cfg.modem.f0 = None
+        cfg.modem.f1 = None
+
+    if env_f0:
+        cfg.modem.f0 = _parse_float(env["SONICSHIELD_F0"], "SONICSHIELD_F0")
+    if env_f1:
+        cfg.modem.f1 = _parse_float(env["SONICSHIELD_F1"], "SONICSHIELD_F1")
+    if env_mode:
         cfg.modem.mode = env["SONICSHIELD_MODE"].strip().lower()
     if "SONICSHIELD_SAMPLE_RATE" in env:
         cfg.modem.sample_rate = _parse_int(env["SONICSHIELD_SAMPLE_RATE"], "SONICSHIELD_SAMPLE_RATE")
@@ -319,6 +433,8 @@ def dump_config_toml(cfg: SonicShieldConfig) -> str:
         lines.append("")
         lines.append(f"[{section}]")
         for key, value in mapping.items():
+            if value is None:
+                continue
             if isinstance(value, bool):
                 encoded = "true" if value else "false"
             elif isinstance(value, (int, float)):

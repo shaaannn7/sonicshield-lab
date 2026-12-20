@@ -51,8 +51,36 @@ def test_config_roundtrip_and_env_overrides(tmp_path: Path, monkeypatch: pytest.
     assert overridden.modem.bit_ms == 75
     assert overridden.modem.fec is False
 
+    # Band & custom f0/f1 TOML roundtrip, 0o600 permissions, and SONICSHIELD_BAND/F0/F1 precedence.
+    import os
+    import stat
 
-def test_config_validation_rejects_bad_values(tmp_path: Path) -> None:
+    band_cfg = SonicShieldConfig()
+    band_cfg.modem.band = "mid"
+    band_path = save_config(band_cfg, tmp_path / "band.toml")
+    assert stat.S_IMODE(os.stat(band_path).st_mode) == 0o600
+    loaded_band = load_config(band_path, apply_env=False)
+    assert loaded_band.resolved_band_defaults() == ("mid", None, None)
+
+    monkeypatch.delenv("SONICSHIELD_MODE", raising=False)
+    monkeypatch.setenv("SONICSHIELD_F0", "4200")
+    monkeypatch.setenv("SONICSHIELD_F1", "5100")
+    env_custom = load_config(band_path, apply_env=True)
+    assert env_custom.resolved_band_defaults() == (None, 4200.0, 5100.0)
+
+    monkeypatch.delenv("SONICSHIELD_F0")
+    monkeypatch.delenv("SONICSHIELD_F1")
+    custom_cfg = SonicShieldConfig()
+    custom_cfg.modem.band = "custom"
+    custom_cfg.modem.f0 = 4200.0
+    custom_cfg.modem.f1 = 5100.0
+    custom_path = save_config(custom_cfg, tmp_path / "custom_tones.toml")
+    monkeypatch.setenv("SONICSHIELD_BAND", "ultrasonic")
+    env_ultra = load_config(custom_path, apply_env=True)
+    assert env_ultra.resolved_band_defaults() == ("ultrasonic", None, None)
+
+
+def test_config_validation_rejects_bad_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bad_toml = tmp_path / "bad.toml"
     bad_toml.write_text("[tx]\nvolume = 9.0\n", encoding="utf-8")
     with pytest.raises(ValueError, match="tx.volume"):
@@ -60,6 +88,39 @@ def test_config_validation_rejects_bad_values(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "missing.toml", apply_env=False)
+
+    # Malformed band / f0 / f1 TOML & env fuzz inputs never crash or hang
+    malformed_tomls = [
+        '[modem]\nband = "unknown_band"\n',
+        '[modem]\nband = "mid"\nf0 = 4200.0\nf1 = 5100.0\n',
+        '[modem]\nband = "custom"\nf0 = 4200.0\n',
+        '[modem]\nf0 = "not_a_number"\nf1 = 5100.0\n',
+        '[modem]\nf0 = nan\nf1 = 5100.0\n',
+        '[modem]\nf0 = 1800.0\nf1 = 1900.0\nbit_ms = 50\n',
+        '[modem]\nband = "ultrasonic"\nsample_rate = 22050\n',
+    ]
+    for idx, content in enumerate(malformed_tomls):
+        p = tmp_path / f"bad_{idx}.toml"
+        p.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_config(p, apply_env=False)
+
+    bad_envs = [
+        {"SONICSHIELD_BAND": ""},
+        {"SONICSHIELD_BAND": "bogus"},
+        {"SONICSHIELD_BAND": "audible", "SONICSHIELD_F0": "4000", "SONICSHIELD_F1": "5000"},
+        {"SONICSHIELD_F0": "notfloat", "SONICSHIELD_F1": "5000"},
+        {"SONICSHIELD_F0": "inf", "SONICSHIELD_F1": "5000"},
+        {"SONICSHIELD_F0": "4000"},
+    ]
+    monkeypatch.setenv("SONICSHIELD_CONFIG", str(tmp_path / "no_user_cfg.toml"))
+    for env_map in bad_envs:
+        for k, v in env_map.items():
+            monkeypatch.setenv(k, v)
+        with pytest.raises(ValueError):
+            load_config(None, apply_env=True)
+        for k in env_map:
+            monkeypatch.delenv(k, raising=False)
 
 
 def test_logging_configuration_and_zero_library_prints() -> None:
