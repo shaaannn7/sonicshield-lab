@@ -21,7 +21,7 @@ Standard network firewalls, EDR agents, and DLP proxies do not inspect sound wav
 
 ## 2. Simulated Detection Evaluation (Honest Baseline)
 
-Evaluated deterministically via [`sonicshield_lab.tools.eval_monitor`](file:///home/shan/Downloads/Projects/airgap/src/sonicshield_lab/tools/eval_monitor.py) (`--seed 2026`, `48 kHz`, default `confidence >= 0.62`, `decode_protocol=False` pure generic detector) across **25 positive FSK clips** and **32 negative benign clips** spanning **6 room-noise categories**:
+Evaluated deterministically via [`sonicshield_lab.tools.eval_monitor`](../src/sonicshield_lab/tools/eval_monitor.py) (`--seed 2026`, `48 kHz`, default `confidence >= 0.62`, `decode_protocol=False` pure generic detector) across **25 positive FSK clips** and **32 negative benign clips** spanning **6 room-noise categories**:
 
 - **True Positive Rate (Recall):** **`20/25` (`80.0%`)**
 - **False Positive Rate:** **`2/32` (`6.2%`)**
