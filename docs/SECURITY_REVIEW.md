@@ -6,15 +6,16 @@ Differential security review, static analysis, dependency supply-chain evaluatio
 ---
 
 ## 2. Static Analysis & Custom Semgrep Rule Set
-Four single-rule Semgrep definitions with positive (`# ruleid:`) and negative (`# ok:`) unit tests were created under `security/semgrep/`:
+Five single-rule Semgrep definitions with positive (`# ruleid:`) and negative (`# ok:`) unit tests were maintained under `security/semgrep/`:
 - `no-shell-subprocess.yaml` (`CWE-78`): `shell=True`, `os.system`, `os.popen`
 - `unsafe-deserialization.yaml` (`CWE-502`): `pickle`, `marshal`, `yaml.load`, `eval`, `exec`
 - `insecure-tempfile-mktemp.yaml` (`CWE-377`): `tempfile.mktemp`, hardcoded `/tmp/` writes
 - `unsafe-network-defaults.yaml` (`CWE-1188`): `uvicorn.run(..., host="0.0.0.0")`, wildcard `CORSMiddleware(allow_origins=["*"])`, `urllib.request.urlopen`
+- `bypass-band-registry.yaml` (`CWE-20`, added in `0.3.0`): forbids direct `FrequencyMode(...)` construction outside `core/bands.py` so custom/user-supplied `f0`/`f1` always pass Nyquist, finite, range, and separation validation.
 
 Verification runs observed on workspace:
-- `semgrep --disable-version-check --test security/semgrep/` -> **4/4 rule tests passed**.
-- `semgrep --disable-version-check --no-git-ignore --config security/semgrep/ src/ scripts/ fsk_modem.py airgap_tx.py airgap_rx.py` -> **0 findings across 30 scanned Python files**.
+- `semgrep --disable-version-check --test security/semgrep/` -> **5/5 rule tests passed**.
+- `semgrep --disable-version-check --no-git-ignore --config security/semgrep/ src/ scripts/ fsk_modem.py airgap_tx.py airgap_rx.py` -> **0 findings**.
 - Complementary AST invariant test (`test_source_ast_security_invariants` in `tests/test_fuzz_and_hardening.py`) runs in standard `pytest` CI even without `semgrep` installed.
 
 ---

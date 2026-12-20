@@ -3,8 +3,8 @@
 SonicShield Lab is designed for **controlled classroom teaching, engineering labs, and blue-team awareness exercises**. Before relying on it in any setting, review these honest physical and engineering boundaries:
 
 1. **Physical Hardware & Acoustic Dependencies (Unverified in CI):**
-   - Automated tests verify DSP math, codec bounds, subprocess wrappers, and simulated room degradation. Actual acoustic range, speaker distortion, room reflections, and microphone sensitivity vary widely by hardware and room geometry and **must be tested locally before stage demos**.
-   - Typical working acoustic distance across clean laptop hardware is ~`1–3 m` (extending somewhat further in quiet rooms in `audible` mode). High-frequency (`16.2 / 17.2 kHz`) attenuation increases steeply off-axis and across crowded halls.
+   - Automated tests verify DSP math, codec bounds, subprocess wrappers, and simulated room degradation. **Real-hardware range per band (`audible`, `mid`, `ultrasonic`, custom `f0`/`f1`) is not yet measured**; only seeded simulation and loopback results exist. Actual acoustic range, speaker distortion, room reflections, and microphone sensitivity vary widely by hardware and room geometry and **must be tested locally (`airgap check` / `airgap preflight`) before stage demos**.
+   - High-frequency (`16.2 / 17.2 kHz`) or custom `> 18 kHz` laptop microphone rolloff and off-axis attenuation can significantly reduce reception compared to loopback simulation.
 
 2. **Operating System Voice-Processing Interference:**
    - OS-level "noise cancellation", automatic gain control (AGC), echo cancellation, and Bluetooth hands-free profiles (`16 kHz` wideband speech limit) can suppress continuous FSK tones or truncate `16–17 kHz` energy entirely.

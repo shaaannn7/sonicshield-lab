@@ -10,7 +10,7 @@ SonicShield Lab exists strictly for **safety education, engineering instruction,
 
 ## Prohibited Behavior & Non-Goals
 SonicShield Lab **will never accept** features that:
-- Conceal or mask execution from the local operator (transmissions must remain explicit, visible, user-triggered actions).
+- Conceal or mask execution from the local operator (**inaudible/ultrasonic transmission is allowed ONLY as an explicit, visible, user-triggered demo** — never stealth, persistence, background TX, or silent autorun). Every transmission on `tx` / `web` prints and displays an active TX indicator with the active band and tone frequencies (`TRANSMITTING band=... f0=... f1=...` or on-screen `TX ACTIVE` banner).
 - Establish stealth persistence, autorun hooks, firmware implants, or bypass OS permission/microphone privacy indicators.
 - Target or operate against unconsenting infrastructure or isolated facilities without explicit written authorization.
 

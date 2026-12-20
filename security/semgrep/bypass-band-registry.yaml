@@ -1,0 +1,15 @@
+rules:
+  - id: sonicshield-bypass-band-registry
+    languages:
+      - python
+    severity: ERROR
+    message: >-
+      Do not instantiate FrequencyMode(...) directly outside core/bands.py;
+      always validate and resolve frequency pairs through resolve_band(...) or
+      resolve_rx_bands(...) so Nyquist, separation, and bound checks apply.
+    metadata:
+      cwe: "CWE-20: Improper Input Validation"
+    paths:
+      exclude:
+        - "**/core/bands.py"
+    pattern: FrequencyMode(...)

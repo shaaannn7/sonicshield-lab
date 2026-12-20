@@ -19,12 +19,14 @@ Step-by-step hands-on labs tailored for three primary audiences. All tutorials r
    ```
    *(Or launch the visual Web Dashboard projector view: `airgap web --mic --profile standard`, then open `http://127.0.0.1:8765`.)*
 3. **Run Venue Check Before Students Arrive:**
-   - On Receiver Laptop B: `airgap check --seconds 20`
-   - On Transmitter Laptop A: `airgap tx --calibrate --mode high` and `--mode audible`
+   - Check `--band` calibration before teaching (**real-hardware range per band is not yet measured** in controlled physical room tests; only simulated and loopback results exist):
+   - On Receiver Laptop B: `airgap check --band auto --seconds 20` *(or `--band audible` / `--band mid` / `--band ultrasonic`)*
+   - On Transmitter Laptop A: `airgap tx --calibrate --band ultrasonic` *(or `--band mid`, `--band audible`)*
    - Confirm verdict shows **`GOOD`** on the chosen band.
-4. **Live Stage Teaching Moments:**
-   - Start with `--mode audible` (`1.8 / 2.6 kHz`) so students hear the "digital beeps" turn into letters on the big screen (`Hello Class`).
-   - Switch to `--mode high` (`16.2 / 17.2 kHz`) and ask: *"Raise your hand if you hear a faint chirp!"* Older adults often hear nothing while students raise hands — demonstrating human hearing limits!
+4. **Live Stage Teaching Moments (Audible vs. Mid vs. Ultrasonic):**
+   - Start with `--band audible` (`1.8 / 2.6 kHz`, alias `--band normal`) so students clearly hear the "digital beeps" turn into letters on the big screen (`Hello Class`).
+   - Optionally contrast `--band mid` (`7.2 / 8.1 kHz`) to show pitch separation above human speech formants.
+   - Switch to `--band ultrasonic` (`16.2 / 17.2 kHz`, alias `--band high`) and point out the visible on-screen disclosure (`TRANSMITTING band=ultrasonic ... (near-inaudible)` / web `TX ACTIVE` banner) while asking: *"Raise your hand if you hear a faint chirp!"* Older adults often hear nothing while students raise hands — demonstrating human hearing limits! Press `b` inside `airgap rx` to cycle active decoder bands live.
    - Briefly clap or step between laptops during `--profile standard` transmission so students see `FEC REPAIRED N BYTES` turn amber on the projector!
 5. **Defensive Takeaway:** Wrap up by explaining SCIF shielding, acoustic dampening, disabling microphones/speakers on sensitive stations, and acoustic defense monitors (`airgap monitor`).
 

@@ -31,10 +31,15 @@ By the end of the session, students will be able to:
 - Have students complete **Worksheet Part A** (encoding a 2-letter ASCII binary trace!).
 
 ### 17:00 – 27:00 | Part 2 Live Demo: The "Age-Test" High-Frequency Channel (`16.2 / 17.2 kHz`)
-- Switch `Laptop A` to `--mode high` (`16,200 / 17,200 Hz`) — do **not** tell students beforehand what will happen.
+- Switch `Laptop A` to `--band ultrasonic` (`16,200 / 17,200 Hz`; legacy alias `--mode high`). Point out the mandatory visible disclosure line on screen (`TRANSMITTING band=ultrasonic ... (near-inaudible)`) so students see that ethical demos never hide transmissions.
 - Transmit `SILENT_WAVE`. Ask: *"Raise your hand right now if you hear a mosquito chirp!"*
 - Observe that most younger students raise their hands while teachers/older adults often hear complete silence!
 - Discuss **human hearing biology (20 Hz–20 kHz, age presbycusis)** and how microphones + `airgap monitor` still catch the carrier even when adults cannot hear it.
+
+> **Classroom Note — Audible vs. Mid vs. Ultrasonic Bands:**
+> - **Audible (`--band audible`, `1.8 / 2.6 kHz`):** Clearly heard by everyone; best for first explanations of how `0` and `1` map to two musical notes.
+> - **Mid (`--band mid`, `7.2 / 8.1 kHz`):** Sits above everyday classroom voices (`< 4 kHz`) while staying below laptop mic high-frequency rolloff; still clearly audible as high chirps.
+> - **Ultrasonic (`--band ultrasonic`, `16.2 / 17.2 kHz`):** Near-inaudible to adults, ideal for the age-test and showing why defenders monitor beyond human hearing. *Note: **real-hardware range per band is not yet measured** across different classrooms; always run `airgap check` or `airgap preflight --band <band>` before class, and keep `--band audible` ready as a reliable stage backup.*
 
 ### 27:00 – 35:00 | Part 3 Live Demo: Healing Broken Sound (`Reed-Solomon Math + Integrity`)
 - Explain how clapping, echoes, or shuffling backpacks can damage bits in flight.

@@ -4,11 +4,15 @@ SonicShield Lab exposes clean, typed Python interfaces under `sonicshield_lab`. 
 
 ---
 
-## 1. Core Modem (`sonicshield_lab.core.modem`)
+## 1. Band Registry & Core Modem (`sonicshield_lab.core.bands`, `sonicshield_lab.core.modem`)
 
-- **`MODE_PRESETS: dict[str, FrequencyMode]`** — Built-in acoustic bands:
-  - `"audible"`: `f0 = 1800.0 Hz`, `f1 = 2600.0 Hz`
-  - `"high"`: `f0 = 16200.0 Hz`, `f1 = 17200.0 Hz`
+- **`Band`** *(frozen dataclass)*: `name`, `f0`, `f1`, `description`, `audible` — converted via `.to_frequency_mode()`.
+- **`BAND_PRESETS: dict[str, Band]`**:
+  - `"audible"` (alias `"normal"`): `1800.0 / 2600.0 Hz`
+  - `"mid"`: `7200.0 / 8100.0 Hz`
+  - `"ultrasonic"` (alias `"high"`): `16200.0 / 17200.0 Hz`
+- **`resolve_band(name=None, f0=None, f1=None, *, sample_rate=48000, bit_ms=50, emit_warnings=True) -> Band`** & **`resolve_rx_bands(...) -> list[Band]`** — Validates `[500, 22500]` Hz, `< 0.45 * sample_rate`, separation `>= max(160, ceil(9000/bit_ms))` Hz, rejects mixing preset name + custom `f0`/`f1`, and warns on `> 18 kHz` rolloff or `< 44.1 kHz` ultrasonic rates.
+- **`MODE_PRESETS: dict[str, FrequencyMode]`** — Derived from the band registry (`audible`, `mid`, `high`).
 - **`PROFILE_PRESETS: dict[str, SignalProfile]`** — Reliability presets:
   - `"fast"`: `bit_ms=30`, `fec=False` (`33.3 bps`, v1)
   - `"standard"`: `bit_ms=50`, `fec=True` (`20.0 bps`, v2 FEC)
