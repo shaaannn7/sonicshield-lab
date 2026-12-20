@@ -1,9 +1,11 @@
-# SonicShield Lab — CLI, Configuration, Audio & Python API Contract (v0.2.0)
+# SonicShield Lab — CLI, Configuration, Audio & Python API Contract (v0.3.0)
 
-Status: Authoritative Phase 1 Interface Contract  
+Status: Authoritative Phase 1 + v0.3.0 Band Interface Contract  
 Product Name: **SonicShield Lab** (`sonicshield-lab`)  
 CLI Command: `airgap` (plus thin compatibility scripts `airgap_tx.py`, `airgap_rx.py`)  
 Positioning: *A safe, hands-on lab that shows how sound can carry data across an air gap, and how to detect and defend against it.*
+
+See [`BAND_SPEC.md`](BAND_SPEC.md) for the formal frequency-band registry, `min_tone_separation_hz` derivation, validation bounds, and warning rules.
 
 ---
 
@@ -26,6 +28,7 @@ src/sonicshield_lab/
   logging_config.py    # Structured Python logging setup (--verbose)
   core/
     __init__.py
+    bands.py           # Canonical Band dataclass, presets, validation & RX auto resolution
     modem.py           # FSK synthesizer, v1/v2/v2-MF/v3 framing, RS codec, FFT demodulator
     detector.py        # Protocol-agnostic narrowband FSK band-scanner & alert model
   audio/
@@ -50,6 +53,16 @@ src/sonicshield_lab/
 ---
 
 ## 3. Public Python API Contract (`sonicshield_lab`)
+
+### `sonicshield_lab.core.bands`
+- Constants: `BAND_PRESETS: dict[str, Band]` (`audible`, `mid`, `ultrasonic`), `BAND_ALIASES: dict[str, str]` (`normal -> audible`, `high -> ultrasonic`), `MIN_TONE_HZ = 500.0`, `MAX_TONE_HZ = 22500.0`, `WARN_ROLLOFF_HZ = 18000.0`, `NYQUIST_SAFETY_RATIO = 0.45`, `AUDIBLE_MAX_HZ = 14000.0`.
+- Data class: `Band(name: str, f0: float, f1: float, description: str, audible: bool)`
+- Functions:
+  - `min_tone_separation_hz(bit_ms: int = 50) -> float`
+  - `resolve_band(name: str | None = None, f0: float | None = None, f1: float | None = None, sample_rate: int = 48000, bit_ms: int = 50, *, allow_auto: bool = False, emit_warnings: bool = True) -> Band`
+  - `resolve_rx_bands(name: str | None = None, f0: float | None = None, f1: float | None = None, sample_rate: int = 48000, bit_ms: int = 50, *, emit_warnings: bool = True) -> list[Band]`
+  - `band_to_frequency_mode(band: Band, *, legacy_high_name: bool = False) -> FrequencyMode`
+  - `band_from_frequency_mode(mode: FrequencyMode) -> Band`
 
 ### `sonicshield_lab.core.modem`
 - Constants: `DEFAULT_SAMPLE_RATE = 48000`, `DEFAULT_BIT_MS = 50`, `STEPS_PER_BIT = 10`, `SYNC_PREAMBLE = (0xAA, 0xAA)`, `SYNC_SFD = 0xD5`, `SYNC_SFD_FEC = 0x2A`, `FEC_HEADER_PARITY = 2`, `FEC_MAX_PAYLOAD = 202`, `MODE_PRESETS: dict[str, FrequencyMode]`.
@@ -94,12 +107,15 @@ Config file location (lowest to highest priority: built-in defaults < config fil
    - Windows: `%APPDATA%\sonicshield-lab\config.toml`
 2. Explicit path via `--config PATH` or `SONICSHIELD_CONFIG` env var.
 3. Environment overrides:
-   - `SONICSHIELD_MODE`, `SONICSHIELD_SAMPLE_RATE`, `SONICSHIELD_BIT_MS`, `SONICSHIELD_VOLUME`, `SONICSHIELD_FEC`, `SONICSHIELD_SNR`, `SONICSHIELD_PLAYBACK_BACKEND`, `SONICSHIELD_CAPTURE_BACKEND`, `SONICSHIELD_CAPTURE_SOURCE`, `SONICSHIELD_NO_COLOR`.
+   - `SONICSHIELD_BAND`, `SONICSHIELD_F0`, `SONICSHIELD_F1`, `SONICSHIELD_MODE`, `SONICSHIELD_SAMPLE_RATE`, `SONICSHIELD_BIT_MS`, `SONICSHIELD_VOLUME`, `SONICSHIELD_FEC`, `SONICSHIELD_SNR`, `SONICSHIELD_PLAYBACK_BACKEND`, `SONICSHIELD_CAPTURE_BACKEND`, `SONICSHIELD_CAPTURE_SOURCE`, `SONICSHIELD_NO_COLOR`.
 
 Schema:
 ```toml
 [modem]
-mode = "audible"      # tx: audible|high ; rx: auto|high|audible
+band = "audible"      # tx: audible|normal|mid|ultrasonic|high|custom ; rx: +auto
+# f0 = 7200.0         # optional custom pair (must omit preset band/mode or set band="custom")
+# f1 = 8100.0
+mode = "audible"      # legacy alias for backward compatibility
 sample_rate = 48000   # 8000..192000
 bit_ms = 50           # 20..500
 fec = false
@@ -157,9 +173,9 @@ airgap [--version] [--verbose] [--config PATH] <command> [args...]
   - `GET /static/{asset_name}` — strict allowlisted static asset server (works inside both wheels and zipapps via `importlib.resources`).
   - `GET /api/health` — service status, version, `loopback_only`, capture state, and available backends/presets.
   - `GET /api/state` — full dashboard snapshot (profile/mode/bit_ms/fec/scan, audio levels, 80-bin 0–22 kHz spectrum, band metrics, latest link-check report, message history, monitor alerts).
-  - `POST /api/profile` — updates active `profile` (`fast|standard|robust`), `mode` (`audible|high|auto`), `bit_ms`, `fec`, and `scan` (`all|audible|ultrasonic`).
-  - `POST /api/tx` — explicit user transmit trigger (`text`, `mode`, optional `fec`, `loopback_only`); validates UTF-8 payload length `1..255` bytes, feeds loopback or plays via OS audio backend cleanly.
-  - `POST /api/check` — runs deterministic channel link check (`mode`: `audible|high|both`, `loopback`: bool, optional `snr_override` / simulated calibration) and records per-band `GOOD` / `MARGINAL` / `WEAK` / `NO SIGNAL` verdicts + tilt dB.
+  - `POST /api/profile` — updates active `profile` (`fast|standard|robust`), `band` (`audible|normal|mid|ultrasonic|high|auto|custom`), custom `f0`/`f1`, legacy `mode`, `bit_ms`, `fec`, and `scan` (`all|audible|mid|ultrasonic`); returns HTTP 422 on invalid tone parameters.
+  - `POST /api/tx` — explicit user transmit trigger (`text`, `band` / legacy `mode`, optional custom `f0`/`f1`, optional `fec`, `loopback_only`); validates UTF-8 payload & frequencies (HTTP 422 on invalid band/f0/f1), announces active band & frequencies, and feeds loopback or plays via OS audio backend cleanly.
+  - `POST /api/check` — runs deterministic channel link check (`band`: `audible|normal|mid|ultrasonic|high|auto|custom` + optional `f0`/`f1` or legacy `mode`: `audible|high|both`, `loopback`: bool) and records per-band `GOOD` / `MARGINAL` / `WEAK` / `NO SIGNAL` verdicts + tilt dB.
   - `POST /api/demo` — injects bounded built-in simulation samples (`audible_demo`, `high_fec_demo`, `attack_sim`) through the live DSP decoder + spectrum + monitor pipeline.
   - `POST /api/wav/upload` — uploads & processes a mono/stereo PCM WAV (`<= 10 MiB`) through both `StreamDemodulator` and `AcousticMonitor`.
   - `POST /api/capture` — starts/stops live microphone capture (`action`: `start|stop`, optional `source`, `backend`).
