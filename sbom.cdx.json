@@ -1,0 +1,294 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:525a60e1-8c2f-5ae8-8eda-cb2487f68c85",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:pypi/sonicshield-lab@0.2.0",
+      "name": "sonicshield-lab",
+      "version": "0.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    "tools": [
+      {
+        "vendor": "SonicShield Lab",
+        "name": "scripts/generate_sbom.py",
+        "version": "1.0"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/numpy@2.4.6",
+      "name": "numpy",
+      "version": "2.4.6",
+      "scope": "required",
+      "purl": "pkg:pypi/numpy@2.4.6",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "core"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/tomli@>=2.0,<3.0",
+      "name": "tomli",
+      "version": ">=2.0,<3.0",
+      "scope": "optional",
+      "purl": "pkg:pypi/tomli@>=2.0,<3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "python<3.11"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/sounddevice@>=0.4.6,<1.0",
+      "name": "sounddevice",
+      "version": ">=0.4.6,<1.0",
+      "scope": "optional",
+      "purl": "pkg:pypi/sounddevice@>=0.4.6,<1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[audio]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/fastapi@0.165.0",
+      "name": "fastapi",
+      "version": "0.165.0",
+      "scope": "optional",
+      "purl": "pkg:pypi/fastapi@0.165.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/uvicorn@0.53.0",
+      "name": "uvicorn",
+      "version": "0.53.0",
+      "scope": "optional",
+      "purl": "pkg:pypi/uvicorn@0.53.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/starlette@1.9.0",
+      "name": "starlette",
+      "version": "1.9.0",
+      "scope": "optional",
+      "purl": "pkg:pypi/starlette@1.9.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web-transitive]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydantic@2.14.1",
+      "name": "pydantic",
+      "version": "2.14.1",
+      "scope": "optional",
+      "purl": "pkg:pypi/pydantic@2.14.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web-transitive]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-multipart@0.0.34",
+      "name": "python-multipart",
+      "version": "0.0.34",
+      "scope": "optional",
+      "purl": "pkg:pypi/python-multipart@0.0.34",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/websockets@17.4",
+      "name": "websockets",
+      "version": "17.4",
+      "scope": "optional",
+      "purl": "pkg:pypi/websockets@17.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/matplotlib@3.10.9+dfsg1",
+      "name": "matplotlib",
+      "version": "3.10.9+dfsg1",
+      "scope": "optional",
+      "purl": "pkg:pypi/matplotlib@3.10.9+dfsg1",
+      "licenses": [
+        {
+          "license": {
+            "id": "PSF-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[eval]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/react@18.3.1",
+      "name": "react",
+      "version": "18.3.1",
+      "scope": "optional",
+      "purl": "pkg:npm/react@18.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d6b16e1beaadebd57c94044690e5c196ddcce48f949f8087c6b46f58d685591"
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web-bundled-static]"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/react-dom@18.3.1",
+      "name": "react-dom",
+      "version": "18.3.1",
+      "scope": "optional",
+      "purl": "pkg:npm/react-dom@18.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2693303e45bc609e261f491c6ffccf308b588ed0624bbcbf812afe11fe49fada"
+        }
+      ],
+      "properties": [
+        {
+          "name": "sonicshield:extra",
+          "value": "[web-bundled-static]"
+        }
+      ]
+    }
+  ]
+}

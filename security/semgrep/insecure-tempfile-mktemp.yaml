@@ -1,0 +1,20 @@
+rules:
+  - id: sonicshield-insecure-tempfile
+    languages:
+      - python
+    severity: WARNING
+    message: >-
+      Avoid predictable tempfile.mktemp or hardcoded /tmp paths; use tempfile.TemporaryDirectory
+      or tempfile.NamedTemporaryFile securely.
+    metadata:
+      cwe: "CWE-377: Insecure Temporary File"
+    pattern-either:
+      - pattern: tempfile.mktemp(...)
+      - patterns:
+          - pattern-either:
+              - pattern: open($PATH, ...)
+              - pattern: Path($PATH).write_text(...)
+              - pattern: Path($PATH).write_bytes(...)
+          - metavariable-regex:
+              metavariable: $PATH
+              regex: ^["']/tmp/

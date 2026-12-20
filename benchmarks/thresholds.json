@@ -1,0 +1,70 @@
+{
+  "benchmark_spec": {
+    "seed": 2026,
+    "trials": 10,
+    "hard": true,
+    "snr": 2.2,
+    "payload": "SANTA_KEY_2026"
+  },
+  "profiles": {
+    "fast": {
+      "bit_ms": 30,
+      "fec": false,
+      "observed": {
+        "high": 0.5471,
+        "audible": 0.4176,
+        "false_ok": 1
+      },
+      "min_rate": {
+        "high": 0.50,
+        "audible": 0.38
+      },
+      "scenario_min_rate": {
+        "high|crowd chatter 0.1-4k, signal/noise +0 dB": 0.90,
+        "audible|crowd chatter 0.1-4k, signal/noise +0 dB": 0.90,
+        "high|AGC pumping +/-12 dB @0.7 Hz + SNR 10": 0.90
+      },
+      "max_false_ok": 2
+    },
+    "standard": {
+      "bit_ms": 50,
+      "fec": true,
+      "observed": {
+        "high": 0.7765,
+        "audible": 0.7471,
+        "false_ok": 0
+      },
+      "min_rate": {
+        "high": 0.72,
+        "audible": 0.70
+      },
+      "scenario_min_rate": {
+        "high|one 60 ms dropout mid-frame + SNR 15": 0.90,
+        "audible|one 60 ms dropout mid-frame + SNR 15": 0.90,
+        "high|one 150 ms dropout mid-frame + SNR 15": 0.90,
+        "audible|one 150 ms dropout mid-frame + SNR 15": 0.90
+      },
+      "max_false_ok": 0
+    },
+    "robust": {
+      "bit_ms": 100,
+      "fec": true,
+      "observed": {
+        "high": 0.8882,
+        "audible": 0.8882,
+        "false_ok": 0
+      },
+      "min_rate": {
+        "high": 0.84,
+        "audible": 0.84
+      },
+      "scenario_min_rate": {
+        "high|white noise SNR -15 dB": 0.90,
+        "audible|white noise SNR -15 dB": 0.90,
+        "high|one 150 ms dropout mid-frame + SNR 15": 0.90,
+        "audible|one 150 ms dropout mid-frame + SNR 15": 0.90
+      },
+      "max_false_ok": 0
+    }
+  }
+}

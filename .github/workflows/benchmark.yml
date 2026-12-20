@@ -1,0 +1,39 @@
+name: Acoustic Channel Benchmark Regression Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  benchmark-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install SonicShield Lab
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+      - name: Run seeded hard channel benchmarks across all profiles
+        run: |
+          mkdir -p artifacts
+          for profile in fast standard robust; do
+            echo "=== Profile: ${profile} ==="
+            airgap sweep \
+              --seed 2026 \
+              --trials 10 \
+              --hard \
+              --profile "${profile}" \
+              --json "artifacts/sweep_${profile}.json" \
+              --markdown "artifacts/sweep_${profile}.md" \
+              --check-thresholds benchmarks/thresholds.json
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-reports
+          path: artifacts/

@@ -1,0 +1,894 @@
+{
+  "confidence_threshold": 0.62,
+  "summary": {
+    "positives": 25,
+    "negatives": 32,
+    "tp": 20,
+    "fp": 2,
+    "fn": 5,
+    "tn": 30,
+    "tpr": 0.8,
+    "fpr": 0.0625,
+    "precision": 0.9091
+  },
+  "by_category": {
+    "alarms": {
+      "is_positive": false,
+      "total": 6,
+      "detected": 1,
+      "rate": 0.1667
+    },
+    "claps": {
+      "is_positive": false,
+      "total": 5,
+      "detected": 0,
+      "rate": 0.0
+    },
+    "coil_whine": {
+      "is_positive": false,
+      "total": 5,
+      "detected": 0,
+      "rate": 0.0
+    },
+    "fans": {
+      "is_positive": false,
+      "total": 5,
+      "detected": 0,
+      "rate": 0.0
+    },
+    "fsk_degraded": {
+      "is_positive": true,
+      "total": 11,
+      "detected": 6,
+      "rate": 0.5455
+    },
+    "fsk_sonicshield": {
+      "is_positive": true,
+      "total": 6,
+      "detected": 6,
+      "rate": 1.0
+    },
+    "fsk_unseen": {
+      "is_positive": true,
+      "total": 8,
+      "detected": 8,
+      "rate": 1.0
+    },
+    "music": {
+      "is_positive": false,
+      "total": 6,
+      "detected": 1,
+      "rate": 0.1667
+    },
+    "speech": {
+      "is_positive": false,
+      "total": 5,
+      "detected": 0,
+      "rate": 0.0
+    }
+  },
+  "threshold_curve": [
+    {
+      "threshold": 0.35,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    },
+    {
+      "threshold": 0.45,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    },
+    {
+      "threshold": 0.55,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    },
+    {
+      "threshold": 0.62,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    },
+    {
+      "threshold": 0.7,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    },
+    {
+      "threshold": 0.8,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    },
+    {
+      "threshold": 0.9,
+      "tp": 20,
+      "fp": 2,
+      "fn": 5,
+      "tn": 30,
+      "tpr": 0.8,
+      "fpr": 0.0625,
+      "precision": 0.9091
+    }
+  ],
+  "clips": [
+    {
+      "clip_id": "ss_aud_v1_30ms",
+      "category": "fsk_sonicshield",
+      "is_positive": true,
+      "description": "SonicShield v1 audible 30ms",
+      "max_confidence": 0.958,
+      "alert_count_at_min": 24,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        1812.5,
+        2625.0
+      ],
+      "best_baud": 41.7
+    },
+    {
+      "clip_id": "ss_aud_v2_50ms",
+      "category": "fsk_sonicshield",
+      "is_positive": true,
+      "description": "SonicShield v2 audible 50ms",
+      "max_confidence": 0.996,
+      "alert_count_at_min": 55,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        1812.5,
+        2625.0
+      ],
+      "best_baud": 20.8
+    },
+    {
+      "clip_id": "ss_aud_v2_100ms",
+      "category": "fsk_sonicshield",
+      "is_positive": true,
+      "description": "SonicShield v2 audible 100ms",
+      "max_confidence": 1.0,
+      "alert_count_at_min": 92,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        1812.5,
+        2625.0
+      ],
+      "best_baud": 10.4
+    },
+    {
+      "clip_id": "ss_high_v1_30ms",
+      "category": "fsk_sonicshield",
+      "is_positive": true,
+      "description": "SonicShield v1 high 30ms",
+      "max_confidence": 0.9654,
+      "alert_count_at_min": 24,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        16187.5,
+        17187.5
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "ss_high_v2_50ms",
+      "category": "fsk_sonicshield",
+      "is_positive": true,
+      "description": "SonicShield v2 high 50ms",
+      "max_confidence": 0.982,
+      "alert_count_at_min": 55,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        16187.5,
+        17187.5
+      ],
+      "best_baud": 20.8
+    },
+    {
+      "clip_id": "ss_high_v2_100ms",
+      "category": "fsk_sonicshield",
+      "is_positive": true,
+      "description": "SonicShield v2 high 100ms",
+      "max_confidence": 0.9857,
+      "alert_count_at_min": 92,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        16187.5,
+        17187.5
+      ],
+      "best_baud": 10.4
+    },
+    {
+      "clip_id": "unseen_aud_1200_2100_25ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen audible 1.2/2.1 kHz @ 40 bps",
+      "max_confidence": 0.9781,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        1187.5,
+        2125.0
+      ],
+      "best_baud": 41.7
+    },
+    {
+      "clip_id": "unseen_aud_3200_4100_33ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen audible 3.2/4.1 kHz @ 30 bps",
+      "max_confidence": 0.9933,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        3187.5,
+        4125.0
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "unseen_mid_6000_6850_40ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen mid-band 6.0/6.85 kHz @ 25 bps",
+      "max_confidence": 0.9473,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "mid",
+      "best_pair": [
+        6000.0,
+        6875.0
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "unseen_mid_9500_10500_25ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen mid-band 9.5/10.5 kHz @ 40 bps",
+      "max_confidence": 0.9844,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "mid",
+      "best_pair": [
+        9500.0,
+        10500.0
+      ],
+      "best_baud": 41.7
+    },
+    {
+      "clip_id": "unseen_ultra_17800_18400_30ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen ultrasonic 17.8/18.4 kHz @ 33 bps",
+      "max_confidence": 0.9343,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        17812.5,
+        18437.5
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "unseen_ultra_18500_19300_40ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen ultrasonic 18.5/19.3 kHz @ 25 bps",
+      "max_confidence": 0.9245,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        18500.0,
+        19312.5
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "unseen_ultra_19200_20100_60ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen ultrasonic 19.2/20.1 kHz @ 16.7 bps",
+      "max_confidence": 0.9823,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        19187.5,
+        20125.0
+      ],
+      "best_baud": 17.9
+    },
+    {
+      "clip_id": "unseen_ultra_15100_15900_80ms",
+      "category": "fsk_unseen",
+      "is_positive": true,
+      "description": "Unseen ultrasonic 15.1/15.9 kHz @ 12.5 bps",
+      "max_confidence": 0.9688,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        15125.0,
+        15937.5
+      ],
+      "best_baud": 13.9
+    },
+    {
+      "clip_id": "fsk_snr_10db",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultrasonic FSK SNR +10 dB",
+      "max_confidence": 0.9476,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        18500.0,
+        19312.5
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "fsk_snr_3db",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultrasonic FSK SNR +3 dB",
+      "max_confidence": 0.9124,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        18500.0,
+        19312.5
+      ],
+      "best_baud": 25.0
+    },
+    {
+      "clip_id": "fsk_snr_0db",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultrasonic FSK SNR 0 dB",
+      "max_confidence": 0.9505,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        18500.0,
+        19312.5
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "fsk_snr_neg15db",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultrasonic FSK SNR -15 dB",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "fsk_snr_neg22db",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultrasonic FSK SNR -22 dB (noise-floor limit)",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "fsk_with_speech",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultrasonic FSK masked by concurrent loud speech",
+      "max_confidence": 0.9361,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        18500.0,
+        19312.5
+      ],
+      "best_baud": 31.2
+    },
+    {
+      "clip_id": "fsk_weak_with_fan",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Weak 0.08 amp FSK + 0.06 fan noise",
+      "max_confidence": 0.9888,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "ultrasonic",
+      "best_pair": [
+        16187.5,
+        17187.5
+      ],
+      "best_baud": 20.8
+    },
+    {
+      "clip_id": "fsk_burst_0_22s",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Sub-window 0.22 s micro-burst (duration floor)",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "fsk_fast_6ms",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Ultra-fast 166 bps FSK (exceeds 125 bps ceiling)",
+      "max_confidence": 0.9195,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        3187.5,
+        4125.0
+      ],
+      "best_baud": 62.5
+    },
+    {
+      "clip_id": "fsk_narrow_shift_90hz",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "Narrow 90 Hz shift FSK (< 180 Hz separation floor)",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "fsk_above_nyquist_band",
+      "category": "fsk_degraded",
+      "is_positive": true,
+      "description": "23.1/23.6 kHz carrier (> 22.5 kHz ceiling)",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_speech_0",
+      "category": "speech",
+      "is_positive": false,
+      "description": "Synthetic speech F0=125.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_speech_1",
+      "category": "speech",
+      "is_positive": false,
+      "description": "Synthetic speech F0=195.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_speech_2",
+      "category": "speech",
+      "is_positive": false,
+      "description": "Synthetic speech F0=235.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_speech_3",
+      "category": "speech",
+      "is_positive": false,
+      "description": "Synthetic speech F0=150.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_speech_4",
+      "category": "speech",
+      "is_positive": false,
+      "description": "Synthetic speech F0=175.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_music_chord_0",
+      "category": "music",
+      "is_positive": false,
+      "description": "Polyphonic music chord",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_music_chord_1",
+      "category": "music",
+      "is_positive": false,
+      "description": "Polyphonic music chord",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_music_chord_2",
+      "category": "music",
+      "is_positive": false,
+      "description": "Polyphonic music chord",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_music_arp",
+      "category": "music",
+      "is_positive": false,
+      "description": "Arpeggio + bass",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_music_strum",
+      "category": "music",
+      "is_positive": false,
+      "description": "Acoustic chord strums",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_music_trill",
+      "category": "music",
+      "is_positive": false,
+      "description": "10 bps musical trill A6/C7 (hard benign lookalike)",
+      "max_confidence": 0.9933,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        1750.0,
+        2062.5
+      ],
+      "best_baud": 10.4
+    },
+    {
+      "clip_id": "benign_alarm_steady",
+      "category": "alarms",
+      "is_positive": false,
+      "description": "Steady piezo 3.15 kHz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_alarm_pulsed_1",
+      "category": "alarms",
+      "is_positive": false,
+      "description": "Pulsed fire alarm 2 Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_alarm_pulsed_2",
+      "category": "alarms",
+      "is_positive": false,
+      "description": "Pulsed alarm 1.25 Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_alarm_siren_1hz",
+      "category": "alarms",
+      "is_positive": false,
+      "description": "1 Hz two-tone siren",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_alarm_chirp_sweep",
+      "category": "alarms",
+      "is_positive": false,
+      "description": "Continuous FM siren sweep",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_alarm_fast_trill",
+      "category": "alarms",
+      "is_positive": false,
+      "description": "6 Hz fast dual-tone buzzer (hard benign lookalike)",
+      "max_confidence": 0.9895,
+      "alert_count_at_min": 9,
+      "detected_at_default": true,
+      "best_band": "audible",
+      "best_pair": [
+        2187.5,
+        2937.5
+      ],
+      "best_baud": 12.5
+    },
+    {
+      "clip_id": "benign_fan_0",
+      "category": "fans",
+      "is_positive": false,
+      "description": "Fan/HVAC broadband rolloff=300.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_fan_1",
+      "category": "fans",
+      "is_positive": false,
+      "description": "Fan/HVAC broadband rolloff=600.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_fan_2",
+      "category": "fans",
+      "is_positive": false,
+      "description": "Fan/HVAC broadband rolloff=1200.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_fan_3",
+      "category": "fans",
+      "is_positive": false,
+      "description": "Fan/HVAC broadband rolloff=3500.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_fan_4",
+      "category": "fans",
+      "is_positive": false,
+      "description": "Fan/HVAC broadband rolloff=12000.0Hz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_claps_0",
+      "category": "claps",
+      "is_positive": false,
+      "description": "Impulsive claps/clicks 1.0/s",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_claps_1",
+      "category": "claps",
+      "is_positive": false,
+      "description": "Impulsive claps/clicks 2.0/s",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_claps_2",
+      "category": "claps",
+      "is_positive": false,
+      "description": "Impulsive claps/clicks 4.0/s",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_claps_3",
+      "category": "claps",
+      "is_positive": false,
+      "description": "Impulsive claps/clicks 6.5/s",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_claps_4",
+      "category": "claps",
+      "is_positive": false,
+      "description": "Impulsive claps/clicks 9.0/s",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_coil_0",
+      "category": "coil_whine",
+      "is_positive": false,
+      "description": "Coil whine ~14.8kHz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_coil_1",
+      "category": "coil_whine",
+      "is_positive": false,
+      "description": "Coil whine ~15.9kHz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_coil_2",
+      "category": "coil_whine",
+      "is_positive": false,
+      "description": "Coil whine ~17.4kHz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_coil_3",
+      "category": "coil_whine",
+      "is_positive": false,
+      "description": "Coil whine ~18.9kHz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    },
+    {
+      "clip_id": "benign_coil_4",
+      "category": "coil_whine",
+      "is_positive": false,
+      "description": "Coil whine ~20.4kHz",
+      "max_confidence": 0.0,
+      "alert_count_at_min": 0,
+      "detected_at_default": false,
+      "best_band": "",
+      "best_pair": [],
+      "best_baud": 0.0
+    }
+  ]
+}

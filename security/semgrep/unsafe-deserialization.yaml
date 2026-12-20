@@ -1,0 +1,18 @@
+rules:
+  - id: sonicshield-unsafe-deserialization
+    languages:
+      - python
+    severity: ERROR
+    message: >-
+      Do not deserialize untrusted bytes with pickle/marshal/unsafe yaml or
+      execute dynamic strings with eval/exec.
+    metadata:
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.load($DATA)
+      - pattern: eval(...)
+      - pattern: exec(...)

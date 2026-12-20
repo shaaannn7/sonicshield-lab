@@ -1,0 +1,15 @@
+rules:
+  - id: sonicshield-unsafe-network-defaults
+    languages:
+      - python
+    severity: WARNING
+    message: >-
+      Local services and webhooks must default to loopback binding/loopback hosts
+      and avoid wildcard CORS credentials or unvalidated urllib fetches.
+    metadata:
+      cwe: "CWE-1188: Initialization with Hardcoded Network Exposure"
+    pattern-either:
+      - pattern: uvicorn.run(..., host="0.0.0.0", ...)
+      - pattern: CORSMiddleware(..., allow_origins=["*"], ...)
+      - pattern: $APP.add_middleware(CORSMiddleware, ..., allow_origins=["*"], ...)
+      - pattern: urllib.request.urlopen(...)
