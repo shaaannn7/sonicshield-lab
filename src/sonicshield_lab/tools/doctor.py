@@ -18,8 +18,9 @@ from typing import Any
 
 from sonicshield_lab import __version__
 from sonicshield_lab.audio.backends import list_audio_devices
-from sonicshield_lab.cli.common import PSK_ENV_VAR, preparse_config
+from sonicshield_lab.cli.common import PSK_ENV_VAR, add_band_args, preparse_config, resolve_cli_bands
 from sonicshield_lab.config import SonicShieldConfig, default_config_path, dump_config_toml
+from sonicshield_lab.core.bands import Band
 from sonicshield_lab.logging_config import configure_logging
 from sonicshield_lab.tools.preflight import format_preflight_report, run_preflight_checks
 
@@ -37,6 +38,9 @@ def _installed_pkg_version(name: str) -> str:
 def _redacted_env_summary() -> dict[str, str]:
     tracked = (
         "SONICSHIELD_CONFIG",
+        "SONICSHIELD_BAND",
+        "SONICSHIELD_F0",
+        "SONICSHIELD_F1",
         "SONICSHIELD_MODE",
         "SONICSHIELD_SAMPLE_RATE",
         "SONICSHIELD_BIT_MS",
@@ -70,6 +74,7 @@ def collect_diagnostics(
     config_path: Path | None = None,
     self_test: bool = True,
     attach_wav: Path | None = None,
+    bands: list[Band] | None = None,
 ) -> dict[str, Any]:
     """Collect redacted system, config, audio device, and preflight diagnostics."""
     checks, exit_code = run_preflight_checks(
@@ -77,6 +82,8 @@ def collect_diagnostics(
         bit_ms=cfg.modem.bit_ms,
         config_path=config_path,
         self_test=self_test,
+        bands=bands,
+        live_probe=False,
     )
     devices = [asdict(d) for d in list_audio_devices()]
     packages = {
@@ -180,6 +187,7 @@ def build_parser(cfg: SonicShieldConfig) -> argparse.ArgumentParser:
     )
     ap.add_argument("--config", type=Path, default=None, help="Path to TOML configuration file")
     ap.add_argument("--verbose", action="store_true", help="Enable structured debug logging")
+    add_band_args(ap, allow_auto=True)
     ap.add_argument("--out", type=Path, default=None, help="Write zipped diagnostics bundle to PATH (.zip)")
     ap.add_argument("--json", action="store_true", help="Print full diagnostics JSON to stdout")
     ap.add_argument("--no-self-test", action="store_true", help="Skip DSP loopback self-test")
@@ -198,6 +206,12 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     args = parser.parse_args(argv)
     args.config = known.config
     args.resolved_config = resolved_cfg
+    has_band = any(getattr(args, a, None) is not None for a in ("band", "mode", "f0", "f1"))
+    if has_band:
+        bands, _ = resolve_cli_bands(args, resolved_cfg, allow_auto=True, emit_warnings=False)
+        args._resolved_bands = bands
+    else:
+        args._resolved_bands = None
     return args
 
 
@@ -214,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             config_path=args.config,
             self_test=not args.no_self_test,
             attach_wav=args.attach_wav,
+            bands=getattr(args, "_resolved_bands", None),
         )
         if args.out is not None:
             out_zip = write_diagnostics_bundle(diag, args.out, cfg=args.resolved_config, attach_wav=args.attach_wav)

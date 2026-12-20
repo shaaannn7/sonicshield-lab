@@ -21,19 +21,27 @@ from sonicshield_lab.audio.backends import (
 )
 from sonicshield_lab.cli.common import (
     add_auth_args,
+    add_band_args,
     add_profile_arg,
     bounded_arg,
+    format_tx_announcement,
     preparse_config,
     resolve_auth_key,
+    resolve_cli_bands,
     resolve_profile_args,
 )
 from sonicshield_lab.config import SonicShieldConfig
+from sonicshield_lab.core.bands import (
+    Band,
+    band_from_frequency_mode,
+    collect_band_warnings,
+    resolve_band,
+)
 from sonicshield_lab.core.modem import (
     DEFAULT_BIT_MS,
     DEFAULT_SAMPLE_RATE,
     FEC_HEADER_PARITY,
     FEC_MAX_PAYLOAD,
-    MODE_PRESETS,
     PROFILE_PRESETS,
     V3_MAX_PAYLOAD,
     V3_MF_MAX_PAYLOAD,
@@ -152,18 +160,32 @@ def resolve_player(backend: str) -> list[str]:
 
 
 def build_mode(args: argparse.Namespace) -> FrequencyMode:
-    """Resolve preset or custom FSK frequencies."""
-    base = MODE_PRESETS[args.mode]
-    f0 = args.f0 if args.f0 is not None else base.f0
-    f1 = args.f1 if args.f1 is not None else base.f1
-    if abs(f1 - f0) < 250.0:
-        raise ValueError(f"f0 ({f0} Hz) and f1 ({f1} Hz) must be at least 250 Hz apart")
-    if max(f0, f1) >= args.sample_rate * 0.47:
-        raise ValueError(
-            f"Frequencies ({f0}, {f1} Hz) are too close to Nyquist ({args.sample_rate / 2} Hz)"
-        )
-    label = base.label if (args.f0 is None and args.f1 is None) else f"Custom ({f0:.0f} / {f1:.0f} Hz)"
-    return FrequencyMode(name=base.name, label=label, f0=float(f0), f1=float(f1))
+    """Resolve preset or custom FSK frequencies via canonical band validation."""
+    resolved: object = getattr(args, "_resolved_band", None)
+    if resolved is not None and isinstance(resolved, Band):
+        return resolved.to_frequency_mode(legacy_high_name=bool(getattr(args, "_legacy_high", False)))
+
+    sr = int(getattr(args, "sample_rate", DEFAULT_SAMPLE_RATE))
+    bms = int(getattr(args, "bit_ms", None) or DEFAULT_BIT_MS)
+    f0 = getattr(args, "f0", None)
+    f1 = getattr(args, "f1", None)
+    cli_band = getattr(args, "band", None)
+    cli_mode = getattr(args, "mode", None)
+
+    if cli_band is not None and cli_mode is not None:
+        raise ValueError("Pass either --band or legacy --mode, not both")
+    if (cli_band is not None or cli_mode is not None) and (f0 is not None or f1 is not None):
+        raise ValueError("Cannot combine --band/--mode preset with custom --f0/--f1 frequencies")
+
+    if f0 is not None or f1 is not None:
+        band = resolve_band(None, f0=f0, f1=f1, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+        return band.to_frequency_mode(legacy_high_name=False)
+    if cli_band is not None:
+        band = resolve_band(cli_band, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+        return band.to_frequency_mode(legacy_high_name=False)
+    raw_mode = cli_mode or "audible"
+    band = resolve_band(raw_mode, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+    return band.to_frequency_mode(legacy_high_name=(raw_mode == "high"))
 
 
 def split_text_chunks(text: str, max_bytes: int = MAX_CHUNK_BYTES) -> list[str]:
@@ -911,6 +933,14 @@ def transmit_once(
     proto_ver = 1
     is_multiframe = False
     tx_counter: int | None = None
+    tx_band = band_from_frequency_mode(mode)
+    announce = format_tx_announcement(tx_band)
+
+    if not (live_console and live_console.interactive_tty):
+        print(
+            paint(announce, BOLD, FG_CYAN if not tx_band.audible else FG_MATRIX, use_color=use_color),
+            flush=True,
+        )
 
     if payload_text is None:
         samples = synthesize_calibration_samples(
@@ -1205,7 +1235,6 @@ def transmit_text(
 def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None = None) -> argparse.Namespace:
     """Parse CLI options for the offline FSK transmitter."""
     known, resolved_cfg = preparse_config(argv, cfg=cfg)
-    default_mode = resolved_cfg.modem.mode if resolved_cfg.modem.mode in MODE_PRESETS else "audible"
     default_backend = (
         resolved_cfg.tx.playback_backend
         if resolved_cfg.tx.playback_backend in ("auto", "pw-play", "paplay", "aplay", "sounddevice")
@@ -1223,14 +1252,7 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
         default=None,
         help="Word or sentence to transmit (omit to enter live interactive typing mode)",
     )
-    parser.add_argument(
-        "--mode",
-        choices=sorted(MODE_PRESETS.keys()),
-        default=default_mode,
-        help="Frequency preset: 'audible' beeps (1.8/2.6 kHz, default) or 'high' (16.2/17.2 kHz)",
-    )
-    parser.add_argument("--f0", type=float, default=None, help="Override frequency for bit 0 (Hz)")
-    parser.add_argument("--f1", type=float, default=None, help="Override frequency for bit 1 (Hz)")
+    add_band_args(parser, allow_auto=False)
     parser.add_argument(
         "--sample-rate",
         type=bounded_arg(int, 8000, 192000, "--sample-rate"),
@@ -1298,6 +1320,19 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     )
     args = parser.parse_args(argv)
     resolve_profile_args(args, resolved_cfg, include_fec=True)
+    bands, legacy_high = resolve_cli_bands(args, resolved_cfg, allow_auto=False, emit_warnings=False)
+    resolved_band = bands[0]
+    args._resolved_band = resolved_band
+    args._legacy_high = legacy_high
+    args._band_warnings = collect_band_warnings(resolved_band, sample_rate=args.sample_rate)
+    if resolved_band.name == "custom":
+        args.band = "custom"
+        args.mode = "custom"
+        args.f0 = resolved_band.f0
+        args.f1 = resolved_band.f1
+    else:
+        args.band = resolved_band.name
+        args.mode = "high" if (legacy_high and resolved_band.name == "ultrasonic") else resolved_band.name
     args._wav_seq = 0
     args._wav_multi = False
     args._tx_counter = int(args.counter)
@@ -1323,8 +1358,9 @@ def _format_prompt(mode: FrequencyMode, args: argparse.Namespace, *, use_color: 
 
 def _print_help(use_color: bool) -> None:
     commands = [
-        (":audible", "Switch carrier to Audible Modem (1.8 / 2.6 kHz) & clear --f0/--f1"),
-        (":high", "Switch carrier to High-Freq Stage (16.2 / 17.2 kHz) & clear --f0/--f1"),
+        (":band <name>", "Switch carrier band (audible|normal|mid|ultrasonic|high) & clear --f0/--f1"),
+        (":audible / :mid", "Switch to Audible (1.8/2.6 kHz) or Mid (7.2/8.1 kHz) band"),
+        (":ultrasonic / :high", "Switch to Ultrasonic stage (16.2 / 17.2 kHz)"),
         (":fec [on|off]", "Toggle or set Reed-Solomon v2 FEC + CRC-16 mode"),
         (":cal", "Transmit 2-tone f0/f1 calibration sweep for mic check"),
         (":status", "Show mode, bit rate, FEC state, volume, backend, and last duration"),
@@ -1420,12 +1456,32 @@ def run_interactive_loop(
                 print(f"{paint('[STATUS]', BOLD, FG_CYAN, use_color=use_color)} {status_line}")
             continue
         try:
-            if line in (":audible", ":high"):
-                args.mode = line[1:]
+            if line in (":audible", ":normal", ":mid", ":ultrasonic", ":high") or line == ":band" or line.startswith(":band "):
+                if line.startswith(":band"):
+                    req = line[5:].strip().lower()
+                    if not req or req == "auto":
+                        raise ValueError("Usage: :band <audible|normal|mid|ultrasonic|high>")
+                    args.band = req
+                    args.mode = None
+                    legacy_flag = False
+                elif line == ":high":
+                    args.band = None
+                    args.mode = "high"
+                    legacy_flag = True
+                else:
+                    args.band = line[1:]
+                    args.mode = None
+                    legacy_flag = False
                 cleared = args.f0 is not None or args.f1 is not None
                 if cleared:
                     args.f0 = args.f1 = None
+                args._resolved_band = None
+                args._legacy_high = legacy_flag
                 mode = build_mode(args)
+                sw_band = band_from_frequency_mode(mode)
+                args.band = sw_band.name
+                args.mode = "high" if (legacy_flag and sw_band.name == "ultrasonic") else sw_band.name
+                args._resolved_band = sw_band
                 ui.mode = mode
                 ui.status_state = "ready"
                 ui.last_error = ""
@@ -1435,7 +1491,8 @@ def run_interactive_loop(
                 if interactive_tty:
                     live_console.draw(ui)
                 else:
-                    mode_badge = badge("BAND", FG_MATRIX if args.mode == "audible" else FG_CYAN, BG_BADGE_OK if args.mode == "audible" else BG_BADGE_LOCK, use_color=use_color)
+                    is_aud = sw_band.audible
+                    mode_badge = badge("BAND", FG_MATRIX if is_aud else FG_CYAN, BG_BADGE_OK if is_aud else BG_BADGE_LOCK, use_color=use_color)
                     print(f"{mode_badge} {paint(ui.last_notice, BOLD, FG_AMBER, use_color=use_color)}")
                 continue
 
@@ -1528,6 +1585,8 @@ def run_interactive_loop(
 
 
 def _run(args: argparse.Namespace, use_color: bool) -> int:
+    for warn_msg in getattr(args, "_band_warnings", ()):
+        print(paint(f"[WARN] {warn_msg}", BOLD, FG_AMBER, use_color=use_color), file=sys.stderr)
     mode = build_mode(args)
     player: PlaybackBackend | None = None if args.no_play else resolve_playback_backend(args.backend)
 

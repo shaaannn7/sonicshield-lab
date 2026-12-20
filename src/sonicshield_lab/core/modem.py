@@ -1659,14 +1659,37 @@ class StreamDemodulator:
                     for demod in self.demodulators:
                         demod.reset_to_search()
             else:
+                per_demod: list[tuple[BandDemodulator, list[ReceiverEvent]]] = []
                 for demod in self.demodulators:
-                    step_events.extend(demod.process_step(window, mag=mag))
-                    if self.exclusive_lock and demod.is_locked:
-                        self._locked_demod = demod
+                    d_events = demod.process_step(window, mag=mag)
+                    per_demod.append((demod, d_events))
+                if self.exclusive_lock:
+                    locked = [(d, evs) for d, evs in per_demod if d.is_locked]
+                    if locked:
+                        if len(locked) == 1:
+                            winner, win_evs = locked[0]
+                        else:
+                            def _lock_rank(item: tuple[BandDemodulator, list[ReceiverEvent]]) -> tuple[float, float]:
+                                d_obj, evs = item
+                                lock_snr = max(
+                                    (e.snr for e in evs if e.kind == "sync_locked"),
+                                    default=d_obj.latest_metrics.snr,
+                                )
+                                sig_power = d_obj.latest_metrics.e0 + d_obj.latest_metrics.e1
+                                return (sig_power * lock_snr, lock_snr)
+
+                            winner, win_evs = max(locked, key=_lock_rank)
+                        self._locked_demod = winner
                         for other in self.demodulators:
-                            if other is not demod:
+                            if other is not winner:
                                 other.reset_to_search()
-                        break
+                        step_events.extend(win_evs)
+                    else:
+                        for _, d_events in per_demod:
+                            step_events.extend(d_events)
+                else:
+                    for _, d_events in per_demod:
+                        step_events.extend(d_events)
             for ev in step_events:
                 events.append(ev)
                 if self.assembler is not None and ev.kind == "frame_ok":

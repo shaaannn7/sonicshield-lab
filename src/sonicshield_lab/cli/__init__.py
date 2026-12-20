@@ -6,8 +6,6 @@ import argparse
 import sys
 
 from sonicshield_lab import __version__
-from sonicshield_lab.cli import monitor, rx, tx, web
-from sonicshield_lab.tools import doctor, preflight, pregen, sweep
 
 SUBCOMMANDS: dict[str, str] = {
     "tx": "Transmit words/sentences or calibration tones acoustically",
@@ -87,21 +85,39 @@ def main(argv: list[str] | None = None) -> int:
 
     forwarded = rest + [f for f in pre_flags if f not in rest]
     if subcmd == "tx":
+        from sonicshield_lab.cli import tx
+
         return tx.main(forwarded)
     if subcmd == "rx":
+        from sonicshield_lab.cli import rx
+
         return rx.main(forwarded)
     if subcmd == "monitor":
+        from sonicshield_lab.cli import monitor
+
         return monitor.main(forwarded)
     if subcmd == "check":
+        from sonicshield_lab.cli import rx
+
         return rx.main(["--check", *forwarded])
     if subcmd == "web":
+        from sonicshield_lab.cli import web
+
         return web.main(forwarded)
     if subcmd == "doctor":
+        from sonicshield_lab.tools import doctor
+
         return doctor.main(forwarded)
     if subcmd == "preflight":
+        from sonicshield_lab.tools import preflight
+
         return preflight.main(forwarded)
     if subcmd == "pregen":
+        from sonicshield_lab.tools import pregen
+
         return pregen.main(forwarded)
     if subcmd == "sweep":
+        from sonicshield_lab.tools import sweep
+
         return sweep.main(rest)
     return 2

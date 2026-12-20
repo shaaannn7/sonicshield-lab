@@ -7,6 +7,8 @@ import json
 import logging
 import platform
 import sys
+import tempfile
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -15,17 +17,22 @@ import numpy as np
 
 from sonicshield_lab.audio.backends import (
     AudioBackendUnavailable,
+    CaptureBackend,
+    PlaybackBackend,
     list_audio_devices,
     resolve_capture_backend,
     resolve_playback_backend,
     sounddevice_available,
 )
-from sonicshield_lab.cli.common import bounded_arg, preparse_config
+from sonicshield_lab.cli.common import add_band_args, bounded_arg, preparse_config, resolve_cli_bands
 from sonicshield_lab.config import SonicShieldConfig, default_config_path
+from sonicshield_lab.core.bands import Band, collect_band_warnings
+from sonicshield_lab.core.link import MARGINAL_SNR, BandCheck, pcm_levels
 from sonicshield_lab.core.modem import (
-    MODE_PRESETS,
     StreamDemodulator,
+    synthesize_calibration_samples,
     synthesize_fsk_samples,
+    write_wav,
 )
 from sonicshield_lab.logging_config import configure_logging
 
@@ -69,20 +76,40 @@ def _dir_writable(directory: Path) -> bool:
     return os.access(directory, os.W_OK)
 
 
-def _check_dsp_self_test(sample_rate: int, bit_ms: int) -> PreflightCheck:
+def _check_dsp_self_test(
+    sample_rate: int,
+    bit_ms: int,
+    *,
+    bands: list[Band] | None = None,
+) -> PreflightCheck:
     started = time.monotonic()
     payload = b"SONICSHIELD_PREFLIGHT"
-    modes = [MODE_PRESETS["high"], MODE_PRESETS["audible"]]
-    demod = StreamDemodulator(modes, sample_rate=sample_rate, bit_ms=bit_ms)
+    if bands:
+        target_bands = bands
+    else:
+        from sonicshield_lab.core.bands import BAND_PRESETS
+
+        target_bands = [BAND_PRESETS["ultrasonic"], BAND_PRESETS["audible"]]
+    modes = [b.to_frequency_mode(legacy_high_name=(b.name == "ultrasonic" and len(target_bands) > 1)) for b in target_bands]
+    demod = StreamDemodulator(modes, sample_rate=sample_rate, bit_ms=bit_ms, exclusive_lock=len(modes) > 1)
+    checks = [BandCheck(mode=d.mode) for d in demod.demodulators]
+    for d, bc in zip(demod.demodulators, checks, strict=True):
+        d.metrics_sink = bc.feed
+
     lead = np.zeros(int(sample_rate * 0.15), dtype=np.float64)
-    v1_sig = synthesize_fsk_samples(
-        payload, MODE_PRESETS["audible"], sample_rate=sample_rate, bit_ms=bit_ms, fec=False
-    )
-    v2_sig = synthesize_fsk_samples(
-        payload, MODE_PRESETS["high"], sample_rate=sample_rate, bit_ms=bit_ms, fec=True
-    )
     tail = np.zeros(int(sample_rate * 0.25), dtype=np.float64)
-    full = np.concatenate([lead, v1_sig, lead, v2_sig, tail])
+    segments: list[np.ndarray] = []
+    for idx, m in enumerate(modes):
+        use_fec = (idx % 2 == 0) if len(modes) > 1 else True
+        segments.append(lead)
+        segments.append(
+            synthesize_fsk_samples(payload, m, sample_rate=sample_rate, bit_ms=bit_ms, fec=use_fec)
+        )
+        segments.append(
+            synthesize_calibration_samples(m, sample_rate=sample_rate, tone_ms=300, volume=0.7)
+        )
+    segments.append(tail)
+    full = np.concatenate(segments)
 
     events = []
     chunk = max(256, demod.step_samples * 8)
@@ -91,18 +118,100 @@ def _check_dsp_self_test(sample_rate: int, bit_ms: int) -> PreflightCheck:
     events.extend(demod.flush())
     elapsed_ms = (time.monotonic() - started) * 1000.0
 
-    ok_modes = {ev.mode.name for ev in events if ev.kind == "frame_ok" and ev.payload_bytes == payload}
-    if ok_modes == {"audible", "high"}:
+    ok_names = {ev.mode.name for ev in events if ev.kind == "frame_ok" and ev.payload_bytes == payload}
+    expected_names = {m.name for m in modes}
+    snr_summary = ", ".join(
+        f"{b.name}(f0={bc.best0:.1f}x,f1={bc.best1:.1f}x)"
+        for b, bc in zip(target_bands, checks, strict=True)
+    )
+    if expected_names <= ok_names:
         return PreflightCheck(
             "dsp_loopback",
             "PASS",
-            f"v1 audible + v2 FEC high decoded ({sample_rate} Hz, {bit_ms} ms/bit in {elapsed_ms:.0f} ms)",
+            f"Decoded {snr_summary} ({sample_rate} Hz, {bit_ms} ms/bit in {elapsed_ms:.0f} ms)",
         )
     return PreflightCheck(
         "dsp_loopback",
         "FAIL",
-        f"Expected v1+v2 loopback decode, got modes={sorted(ok_modes)}",
-        "Verify --sample-rate is >= 40000 Hz when testing 16.2/17.2 kHz high band.",
+        f"Expected loopback decode for {sorted(expected_names)}, got {sorted(ok_names)}",
+        "Verify --sample-rate supports the selected band's carrier frequencies.",
+    )
+
+
+def _check_speaker_to_mic_tones(
+    bands: list[Band],
+    *,
+    sample_rate: int,
+    bit_ms: int,
+    playback: PlaybackBackend,
+    capture: CaptureBackend,
+) -> PreflightCheck:
+    """Emit a brief low-volume calibration burst and measure live per-tone mic SNRs."""
+    probe_band = bands[0]
+    mode = probe_band.to_frequency_mode()
+    tone_sig = synthesize_calibration_samples(mode, sample_rate=sample_rate, tone_ms=150, volume=0.25)
+    demod = StreamDemodulator([mode], sample_rate=sample_rate, bit_ms=bit_ms, exclusive_lock=False)
+    chk = BandCheck(mode=demod.demodulators[0].mode)
+    demod.demodulators[0].metrics_sink = chk.feed
+    peak_dbfs = -120.0
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", prefix="sonicshield_probe_", delete=False) as tf:
+        wav_path = Path(tf.name)
+    play_err: list[str] = []
+    try:
+        write_wav(wav_path, tone_sig, sample_rate=sample_rate)
+
+        def _play() -> None:
+            try:
+                playback.play_wav(wav_path, sample_rate=sample_rate)
+            except Exception as exc:  # pragma: no cover - hardware/OS dependent
+                play_err.append(str(exc))
+
+        t = threading.Thread(target=_play, daemon=True)
+        chunk_samples = demod.step_samples * 4
+        hard_deadline = time.monotonic() + 2.5
+        done_at: float | None = None
+        with capture.open_stream(sample_rate, chunk_samples) as cap:
+            t.start()
+            for raw in cap.raw_chunks():
+                pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+                _, p_db = pcm_levels(pcm)
+                peak_dbfs = max(peak_dbfs, p_db)
+                demod.feed(pcm)
+                now = time.monotonic()
+                if not t.is_alive() and done_at is None:
+                    done_at = now + 0.2
+                if now >= hard_deadline or (done_at is not None and now >= done_at):
+                    break
+        t.join(timeout=1.0)
+    except Exception as exc:  # pragma: no cover - OS capture backend failures
+        return PreflightCheck(
+            "speaker_mic_tones",
+            "WARN",
+            f"Live speaker-to-mic tone probe could not complete: {exc}",
+            "Check microphone mute switch and OS audio permissions.",
+        )
+    finally:
+        wav_path.unlink(missing_ok=True)
+
+    if play_err:
+        return PreflightCheck(
+            "speaker_mic_tones",
+            "WARN",
+            f"Playback failed during live probe ({probe_band.name}): {play_err[0]}",
+        )
+    min_snr = min(chk.best0, chk.best1)
+    detail = (
+        f"band={probe_band.name} f0({mode.f0:.0f}Hz)={chk.best0:.1f}x "
+        f"f1({mode.f1:.0f}Hz)={chk.best1:.1f}x peak={peak_dbfs:.1f} dBFS"
+    )
+    if min_snr >= MARGINAL_SNR:
+        return PreflightCheck("speaker_mic_tones", "PASS", detail)
+    return PreflightCheck(
+        "speaker_mic_tones",
+        "WARN",
+        f"Low live mic pickup ({detail})",
+        "Unmute speaker/mic, raise speaker volume slightly, or disable mic noise suppression.",
     )
 
 
@@ -112,8 +221,10 @@ def run_preflight_checks(
     bit_ms: int = 50,
     config_path: Path | None = None,
     self_test: bool = True,
+    bands: list[Band] | None = None,
+    live_probe: bool = False,
 ) -> tuple[list[PreflightCheck], int]:
-    """Execute environment, audio backend, device, and optional DSP self-tests.
+    """Execute environment, audio backend, device, and optional DSP/tone checks.
 
     Returns ``(checks, suggested_exit_code)`` where exit code is ``0`` unless any check failed.
     """
@@ -143,9 +254,10 @@ def run_preflight_checks(
     cfg_target = config_path.expanduser() if config_path is not None else default_config_path()
     checks.append(_check_config_dir(cfg_target))
 
+    pb_obj: PlaybackBackend | None = None
     try:
-        pb = resolve_playback_backend("auto")
-        checks.append(PreflightCheck("playback_backend", "PASS", f"Resolved playback: {pb.display_label}"))
+        pb_obj = resolve_playback_backend("auto")
+        checks.append(PreflightCheck("playback_backend", "PASS", f"Resolved playback: {pb_obj.display_label}"))
     except AudioBackendUnavailable as exc:
         checks.append(
             PreflightCheck(
@@ -156,9 +268,10 @@ def run_preflight_checks(
             )
         )
 
+    cap_obj: CaptureBackend | None = None
     try:
-        cap = resolve_capture_backend("auto", sample_rate=sample_rate)
-        checks.append(PreflightCheck("capture_backend", "PASS", f"Resolved capture: {cap.display_label}"))
+        cap_obj = resolve_capture_backend("auto", sample_rate=sample_rate)
+        checks.append(PreflightCheck("capture_backend", "PASS", f"Resolved capture: {cap_obj.display_label}"))
     except AudioBackendUnavailable as exc:
         checks.append(
             PreflightCheck(
@@ -200,10 +313,35 @@ def run_preflight_checks(
         )
 
     if self_test:
-        checks.append(_check_dsp_self_test(sample_rate, bit_ms))
+        checks.append(_check_dsp_self_test(sample_rate, bit_ms, bands=bands))
+        if live_probe and pb_obj is not None and cap_obj is not None and (phys_in or in_devs):
+            target_bands = bands if bands else list(resolve_rx_bands_fallback(sample_rate, bit_ms))
+            checks.append(
+                _check_speaker_to_mic_tones(
+                    target_bands,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    playback=pb_obj,
+                    capture=cap_obj,
+                )
+            )
+        elif live_probe:
+            checks.append(
+                PreflightCheck(
+                    "speaker_mic_tones",
+                    "WARN",
+                    "No speaker+microphone device pair available; skipped live per-tone probe",
+                )
+            )
 
     has_fail = any(c.status == "FAIL" for c in checks)
     return checks, (1 if has_fail else 0)
+
+
+def resolve_rx_bands_fallback(sample_rate: int, bit_ms: int) -> list[Band]:
+    from sonicshield_lab.core.bands import resolve_rx_bands
+
+    return resolve_rx_bands("auto", sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
 
 
 def format_preflight_report(checks: list[PreflightCheck]) -> str:
@@ -226,6 +364,7 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     ap = argparse.ArgumentParser(description="SonicShield Lab — Audio, Config & DSP Preflight Check")
     ap.add_argument("--config", type=Path, default=known.config, help="Path to TOML configuration file")
     ap.add_argument("--verbose", action="store_true", help="Enable structured debug logging")
+    add_band_args(ap, allow_auto=True)
     ap.add_argument(
         "--sample-rate",
         type=bounded_arg(int, 8000, 192000, "--sample-rate"),
@@ -239,9 +378,20 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
         help="Bit duration in ms for DSP loopback check (default: 50)",
     )
     ap.add_argument("--no-self-test", action="store_true", help="Skip offline v1/v2 DSP roundtrip check")
+    ap.add_argument(
+        "--no-live-probe",
+        action="store_true",
+        help="Skip live speaker-to-mic calibration tone level check",
+    )
     ap.add_argument("--strict", action="store_true", help="Exit 1 on warnings as well as failures")
     ap.add_argument("--json", action="store_true", help="Output JSON report")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    bands, _ = resolve_cli_bands(args, resolved_cfg, allow_auto=True, emit_warnings=False)
+    args._resolved_bands = bands
+    args._band_warnings = [
+        msg for b in bands for msg in collect_band_warnings(b, sample_rate=args.sample_rate)
+    ]
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -251,11 +401,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     configure_logging(verbose=args.verbose)
+    for warn_msg in getattr(args, "_band_warnings", ()):
+        print(f"warning: {warn_msg}", file=sys.stderr)
+    has_explicit_band = any(
+        getattr(args, attr, None) is not None for attr in ("band", "mode", "f0", "f1")
+    )
     checks, rc = run_preflight_checks(
         sample_rate=args.sample_rate,
         bit_ms=args.bit_ms,
         config_path=args.config,
         self_test=not args.no_self_test,
+        bands=args._resolved_bands if has_explicit_band else None,
+        live_probe=(not args.no_self_test) and (not args.no_live_probe),
     )
     if args.json:
         print(json.dumps({"checks": [asdict(c) for c in checks]}, indent=2))

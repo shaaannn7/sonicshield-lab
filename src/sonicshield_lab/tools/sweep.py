@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from sonicshield_lab.cli.common import bounded_arg
+from sonicshield_lab.core.bands import Band, resolve_band, resolve_rx_bands
 from sonicshield_lab.core.modem import (
     MODE_PRESETS,
     PROFILE_PRESETS,
@@ -110,15 +111,35 @@ def make_channel(
     return np.asarray(sig, dtype=np.float64)
 
 
+def _sweep_mode_from_spec(mode_spec: str) -> Any:
+    if mode_spec.startswith("custom:"):
+        _, f0_s, f1_s = mode_spec.split(":", 2)
+        return resolve_band(
+            None, f0=float(f0_s), f1=float(f1_s), sample_rate=SR, emit_warnings=False
+        ).to_frequency_mode()
+    if mode_spec in MODE_PRESETS:
+        return MODE_PRESETS[mode_spec]
+    b: Band = resolve_band(mode_spec, sample_rate=SR, emit_warnings=False)
+    return b.to_frequency_mode(legacy_high_name=False)
+
+
 def one_trial(job: tuple[Any, ...]) -> tuple[str, str, int, str]:
     """Run one Monte Carlo acoustic channel decode trial."""
     mode_name, label, trial, params, bit_ms, snr_thresh, seed, fec = job
     rng = np.random.default_rng(seed)
-    mode = MODE_PRESETS[mode_name]
+    mode = _sweep_mode_from_spec(str(mode_name))
     clean = synthesize_fsk_samples(PAYLOAD, mode, sample_rate=SR, bit_ms=bit_ms, fec=fec)
     sig = make_channel(clean, rng, **params)
+    demod_modes = [MODE_PRESETS["high"], MODE_PRESETS["audible"]]
+    if mode.name not in ("high", "audible"):
+        demod_modes = [MODE_PRESETS["high"], MODE_PRESETS["mid"], MODE_PRESETS["audible"]]
+        if all(
+            abs(dm.f0 - mode.f0) > 1.0 or abs(dm.f1 - mode.f1) > 1.0
+            for dm in demod_modes
+        ):
+            demod_modes = [*demod_modes, mode]
     demod = StreamDemodulator(
-        [MODE_PRESETS["high"], MODE_PRESETS["audible"]],
+        demod_modes,
         sample_rate=SR,
         bit_ms=bit_ms,
         snr_threshold=snr_thresh,
@@ -126,14 +147,14 @@ def one_trial(job: tuple[Any, ...]) -> tuple[str, str, int, str]:
     events = demod.feed(sig) + demod.flush()
     ok = [e for e in events if e.kind == "frame_ok" and e.payload_bytes == PAYLOAD]
     if ok:
-        return mode_name, label, trial, "ok"
+        return str(mode_name), label, trial, "ok"
     if any(e.kind == "frame_ok" for e in events):
-        return mode_name, label, trial, "false_ok"
+        return str(mode_name), label, trial, "false_ok"
     if any(e.kind == "frame_crc_err" for e in events):
-        return mode_name, label, trial, "crc_err"
+        return str(mode_name), label, trial, "crc_err"
     if any(e.kind == "sync_locked" for e in events):
-        return mode_name, label, trial, "sync_lost"
-    return mode_name, label, trial, "missed"
+        return str(mode_name), label, trial, "sync_lost"
+    return str(mode_name), label, trial, "missed"
 
 
 def build_scenarios() -> list[tuple[str, dict[str, Any]]]:
@@ -372,7 +393,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--snr", type=bounded_arg(float, 1.0, 20.0, "--snr"), default=2.2, help="receiver sync SNR threshold")
     ap.add_argument("--fec", action="store_true", default=None, help="transmit v2 frames (Reed-Solomon + CRC-16)")
-    ap.add_argument("--modes", nargs="+", default=["high", "audible"], choices=sorted(MODE_PRESETS))
+    ap.add_argument(
+        "--band",
+        nargs="+",
+        choices=["audible", "normal", "mid", "ultrasonic", "high", "auto"],
+        default=None,
+        help="Band(s) to evaluate ('audible', 'mid', 'ultrasonic', or 'auto' for all presets)",
+    )
+    ap.add_argument("--modes", nargs="+", default=None, choices=sorted(MODE_PRESETS))
+    ap.add_argument("--f0", type=float, default=None, help="Custom bit-0 carrier frequency (Hz)")
+    ap.add_argument("--f1", type=float, default=None, help="Custom bit-1 carrier frequency (Hz)")
     ap.add_argument("--hard", action="store_true", help="venue-realistic stress set")
     ap.add_argument("--seed", type=int, default=2026, help="Deterministic RNG seed (default: 2026)")
     ap.add_argument("--json", type=Path, default=None, help="Write structured JSON results to PATH")
@@ -396,12 +426,36 @@ def main(argv: list[str] | None = None) -> int:
     bit_ms = (preset.bit_ms if preset is not None else 50) if args.bit_ms is None else args.bit_ms
     fec = (preset.fec if preset is not None else False) if args.fec is None else bool(args.fec)
 
+    if args.band is not None and args.modes is not None:
+        ap.error("Pass either --band or legacy --modes, not both")
+    if (args.band is not None or args.modes is not None) and (args.f0 is not None or args.f1 is not None):
+        ap.error("Specify either --band/--modes preset OR custom --f0/--f1, not both")
+
+    try:
+        if args.f0 is not None or args.f1 is not None:
+            custom = resolve_band(None, f0=args.f0, f1=args.f1, sample_rate=SR, bit_ms=bit_ms, emit_warnings=False)
+            selected_modes: list[str] = [f"custom:{custom.f0:.0f}:{custom.f1:.0f}"]
+        elif args.band is not None:
+            seen_bands: list[str] = []
+            for raw_b in args.band:
+                for b_obj in resolve_rx_bands(raw_b, sample_rate=SR, bit_ms=bit_ms, emit_warnings=False):
+                    if b_obj.name not in seen_bands:
+                        seen_bands.append(b_obj.name)
+            selected_modes = seen_bands
+        elif args.modes is not None:
+            selected_modes = list(args.modes)
+        else:
+            selected_modes = ["high", "audible"]
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     report = run_sweep(
         trials=args.trials,
         bit_ms=bit_ms,
         snr=args.snr,
         fec=fec,
-        modes=args.modes,
+        modes=selected_modes,
         hard=args.hard,
         seed=args.seed,
         profile=args.profile,

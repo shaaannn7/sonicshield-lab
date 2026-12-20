@@ -12,13 +12,16 @@ from pathlib import Path
 from sonicshield_lab.audio.backends import AudioBackendError, AudioBackendUnavailable
 from sonicshield_lab.cli.common import (
     add_auth_args,
+    add_band_args,
     add_profile_arg,
     bounded_arg,
     preparse_config,
     resolve_auth_key,
+    resolve_cli_bands,
     resolve_profile_args,
 )
 from sonicshield_lab.config import SonicShieldConfig
+from sonicshield_lab.core.bands import collect_band_warnings
 from sonicshield_lab.core.modem import read_wav
 from sonicshield_lab.logging_config import configure_logging
 
@@ -43,12 +46,7 @@ def build_parser(cfg: SonicShieldConfig) -> argparse.ArgumentParser:
         default=cfg.web.port,
         help=f"TCP listen port (default: {cfg.web.port})",
     )
-    parser.add_argument(
-        "--mode",
-        choices=["auto", "audible", "high"],
-        default=cfg.modem.mode if cfg.modem.mode in ("auto", "audible", "high") else "auto",
-        help="Initial receiver band mode (default: auto)",
-    )
+    add_band_args(parser, allow_auto=True)
     add_profile_arg(parser, cfg)
     parser.add_argument(
         "--bit-ms",
@@ -71,7 +69,7 @@ def build_parser(cfg: SonicShieldConfig) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scan",
-        choices=["all", "audible", "ultrasonic"],
+        choices=["all", "audible", "mid", "ultrasonic"],
         default=cfg.monitor.scan,
         help=f"IDS monitor frequency scope (default: {cfg.monitor.scan})",
     )
@@ -95,11 +93,33 @@ def parse_args(
     *,
     cfg: SonicShieldConfig | None = None,
 ) -> argparse.Namespace:
-    _, resolved_cfg = preparse_config(argv, cfg=cfg)
+    known, resolved_cfg = preparse_config(argv, cfg=cfg)
     parser = build_parser(resolved_cfg)
     args = parser.parse_args(argv)
+    args.config = known.config
     args.resolved_config = resolved_cfg
     resolve_profile_args(args, resolved_cfg, include_fec=True)
+    bands, legacy_high = resolve_cli_bands(args, resolved_cfg, allow_auto=True, emit_warnings=False)
+    args._resolved_bands = bands
+    args._legacy_high = legacy_high
+    args._band_warnings = [
+        msg for b in bands for msg in collect_band_warnings(b, sample_rate=args.sample_rate)
+    ]
+    if len(bands) > 1:
+        args.band = "auto"
+        args.mode = "auto"
+    elif bands[0].name == "custom":
+        args.band = "custom"
+        args.mode = "custom"
+        args.f0 = bands[0].f0
+        args.f1 = bands[0].f1
+    else:
+        args.band = bands[0].name
+        args.mode = (
+            "high"
+            if bands[0].name == "ultrasonic"
+            else ("audible" if bands[0].name == "audible" else "auto")
+        )
     return args
 
 

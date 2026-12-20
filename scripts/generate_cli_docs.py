@@ -76,7 +76,7 @@ def build_cli_reference(root: Path) -> str:
                 sections.extend(
                     [
                         "### Interactive Prompt Commands (`airgap tx` with no payload)",
-                        "- `:audible` / `:high` — switch band (clears manual `--f0`/`--f1` overrides)",
+                        "- `:band <name>` / `:audible` / `:mid` / `:ultrasonic` / `:high` — switch band (clears manual `--f0`/`--f1` overrides)",
                         "- `:fec on` / `:fec off` — toggle Reed-Solomon + CRC-16 frames (`v2`)",
                         "- `:cal` — emit two-tone calibration sweep for `airgap check`",
                         "- `:status` — print mode, baud rate, FEC, volume, last airtime estimate",

@@ -28,14 +28,17 @@ from sonicshield_lab.audio.backends import (
 )
 from sonicshield_lab.cli.common import (
     add_auth_args,
+    add_band_args,
     add_profile_arg,
     bounded_arg,
     preparse_config,
     resolve_auth_key,
+    resolve_cli_bands,
     resolve_profile_args,
 )
 from sonicshield_lab.cli.rx import LiveCapture
 from sonicshield_lab.config import SonicShieldConfig
+from sonicshield_lab.core.bands import collect_band_warnings
 from sonicshield_lab.core.detector import (
     DEFAULT_SCAN_BANDS,
     AcousticMonitor,
@@ -356,6 +359,8 @@ class _MonitorHudRenderer:
 def _resolve_scan_bands(scan: str) -> tuple[BandScanSpec, ...]:
     if scan == "audible":
         return tuple(b for b in DEFAULT_SCAN_BANDS if b.name == "audible")
+    if scan == "mid":
+        return tuple(b for b in DEFAULT_SCAN_BANDS if b.name == "mid")
     if scan == "ultrasonic":
         return tuple(b for b in DEFAULT_SCAN_BANDS if b.name == "ultrasonic")
     return DEFAULT_SCAN_BANDS
@@ -412,10 +417,11 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     parser.add_argument("--verbose", action="store_true", help="Enable structured debug logging to stderr")
     parser.add_argument(
         "--scan",
-        choices=["all", "audible", "ultrasonic"],
+        choices=["all", "audible", "mid", "ultrasonic"],
         default=resolved_cfg.monitor.scan,
         help="Frequency regions to scan (default: all = audible + mid + ultrasonic)",
     )
+    add_band_args(parser, allow_auto=True)
     parser.add_argument(
         "--sample-rate",
         type=bounded_arg(int, 8000, 192000, "--sample-rate"),
@@ -484,6 +490,23 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     )
     args = parser.parse_args(argv)
     resolve_profile_args(args, resolved_cfg, include_fec=False)
+    bands, legacy_high = resolve_cli_bands(args, resolved_cfg, allow_auto=True, emit_warnings=False)
+    args._resolved_bands = bands
+    args._legacy_high = legacy_high
+    args._band_warnings = [
+        msg for b in bands for msg in collect_band_warnings(b, sample_rate=args.sample_rate)
+    ]
+    if len(bands) > 1:
+        args.band = "auto"
+        args.mode = "auto"
+    elif bands[0].name == "custom":
+        args.band = "custom"
+        args.mode = "custom"
+        args.f0 = bands[0].f0
+        args.f1 = bands[0].f1
+    else:
+        args.band = bands[0].name
+        args.mode = "high" if (legacy_high and bands[0].name == "ultrasonic") else bands[0].name
     args._webhook_parsed = (
         validate_webhook_url(args.webhook, allow_remote=bool(args.allow_remote_webhook))
         if args.webhook
@@ -514,14 +537,25 @@ def _run(args: argparse.Namespace) -> int:
         print(format_device_report())
         return 0
 
+    for warn_msg in getattr(args, "_band_warnings", ()):
+        print(f"warning: {warn_msg}", file=sys.stderr)
+
     auth_key = resolve_auth_key(args)
     scan_bands = _resolve_scan_bands(args.scan)
+    resolved_bands = getattr(args, "_resolved_bands", [])
+    legacy_high = bool(getattr(args, "_legacy_high", True))
+    decode_modes = (
+        [b.to_frequency_mode(legacy_high_name=legacy_high) for b in resolved_bands]
+        if resolved_bands
+        else None
+    )
     monitor = AcousticMonitor(
         sample_rate=args.sample_rate,
         scan_bands=scan_bands,
         confidence_threshold=args.confidence,
         cooldown_sec=args.cooldown,
         decode_protocol=not args.no_decode,
+        decode_modes=decode_modes,
         decode_bit_ms=args.bit_ms,
         auth_key=auth_key,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import os
 import stat
 import sys
@@ -12,7 +13,8 @@ from pathlib import Path
 from typing import TypeVar
 
 from sonicshield_lab.config import SonicShieldConfig, load_config
-from sonicshield_lab.core.modem import PROFILE_PRESETS
+from sonicshield_lab.core.bands import Band, canonical_band_name, resolve_band, resolve_rx_bands
+from sonicshield_lab.core.modem import MODE_PRESETS, PROFILE_PRESETS
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T", int, float)
@@ -27,11 +29,219 @@ def bounded_arg(cast: Callable[[str], _T], lo: _T, hi: _T, name: str) -> Callabl
             value = cast(text)
         except ValueError:
             raise argparse.ArgumentTypeError(f"{name} must be a number, got {text!r}") from None
+        if isinstance(value, float) and not math.isfinite(value):
+            raise argparse.ArgumentTypeError(f"{name} must be finite, got {text!r}")
         if not lo <= value <= hi:
             raise argparse.ArgumentTypeError(f"{name} must be between {lo} and {hi}, got {value}")
         return value
 
     return parse
+
+
+def finite_float_arg(name: str) -> Callable[[str], float]:
+    """Return an argparse float converter that rejects NaN, Inf, and non-numeric strings."""
+
+    def parse(text: str) -> float:
+        try:
+            val = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{name} must be a finite number, got {text!r}") from None
+        if not math.isfinite(val):
+            raise argparse.ArgumentTypeError(f"{name} must be finite, got {text!r}")
+        return val
+
+    return parse
+
+
+def add_band_args(parser: argparse.ArgumentParser, *, allow_auto: bool = False) -> None:
+    """Register unified ``--band``, legacy ``--mode``, ``--f0``, and ``--f1`` CLI options."""
+    band_choices = ["audible", "normal", "mid", "ultrasonic", "high"]
+    if allow_auto:
+        band_choices.append("auto")
+    mode_choices = sorted(MODE_PRESETS.keys()) + (["auto"] if allow_auto else [])
+    parser.add_argument(
+        "--band",
+        choices=band_choices,
+        default=None,
+        help=(
+            "Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid' (7.2/8.1 kHz), "
+            "'ultrasonic' (alias 'high', 16.2/17.2 kHz)"
+            + (", or 'auto' (scan all)" if allow_auto else "")
+        ),
+    )
+    parser.add_argument(
+        "--mode",
+        choices=mode_choices,
+        default=None,
+        help="Legacy frequency selector alias for --band (kept for backward compatibility)",
+    )
+    parser.add_argument("--f0", type=finite_float_arg("--f0"), default=None, help="Custom bit-0 carrier frequency (Hz)")
+    parser.add_argument("--f1", type=finite_float_arg("--f1"), default=None, help="Custom bit-1 carrier frequency (Hz)")
+
+
+def resolve_cli_bands(
+    args: argparse.Namespace,
+    cfg: SonicShieldConfig,
+    *,
+    allow_auto: bool = False,
+    emit_warnings: bool = True,
+) -> tuple[list[Band], bool]:
+    """Resolve CLI/env/config frequency band(s) and whether legacy 'high' naming applies.
+
+    Precedence: CLI > env > config > default (TX='audible', RX/check/monitor='auto').
+    Returns ``(bands, legacy_high_name)``.
+    """
+    cli_band: str | None = getattr(args, "band", None)
+    cli_mode: str | None = getattr(args, "mode", None)
+    cli_f0: float | None = getattr(args, "f0", None)
+    cli_f1: float | None = getattr(args, "f1", None)
+    sample_rate = int(getattr(args, "sample_rate", cfg.modem.sample_rate))
+    bit_ms = int(getattr(args, "bit_ms", None) or cfg.modem.bit_ms)
+
+    if cli_band is not None and cli_mode is not None:
+        raise ValueError("Pass either --band or legacy --mode, not both")
+    if (cli_band is not None or cli_mode is not None) and (cli_f0 is not None or cli_f1 is not None):
+        raise ValueError("Cannot combine --band/--mode preset with custom --f0/--f1 frequencies")
+    if (cli_f0 is not None) ^ (cli_f1 is not None):
+        raise ValueError("Provide both --f0 and --f1 together")
+
+    if cli_f0 is not None and cli_f1 is not None:
+        return [
+            resolve_band(
+                name=None,
+                f0=cli_f0,
+                f1=cli_f1,
+                sample_rate=sample_rate,
+                bit_ms=bit_ms,
+                emit_warnings=emit_warnings,
+            )
+        ], False
+
+    if cli_band is not None:
+        if allow_auto:
+            return (
+                resolve_rx_bands(
+                    cli_band,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    emit_warnings=emit_warnings,
+                ),
+                False,
+            )
+        return (
+            [
+                resolve_band(
+                    cli_band,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    emit_warnings=emit_warnings,
+                )
+            ],
+            False,
+        )
+
+    if cli_mode is not None:
+        legacy_high = cli_mode in ("high", "auto")
+        if allow_auto:
+            return (
+                resolve_rx_bands(
+                    cli_mode,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    emit_warnings=emit_warnings,
+                ),
+                legacy_high,
+            )
+        return (
+            [
+                resolve_band(
+                    cli_mode,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    emit_warnings=emit_warnings,
+                )
+            ],
+            legacy_high,
+        )
+
+    # Fallback to env > config > default
+    if cfg.modem.f0 is not None or cfg.modem.f1 is not None:
+        return [
+            resolve_band(
+                name=None,
+                f0=cfg.modem.f0,
+                f1=cfg.modem.f1,
+                sample_rate=sample_rate,
+                bit_ms=bit_ms,
+                emit_warnings=emit_warnings,
+            )
+        ], False
+
+    cfg_band = cfg.modem.band.strip().lower()
+    if cfg_band and cfg_band != "custom":
+        canon = canonical_band_name(cfg_band)
+        if allow_auto:
+            return (
+                resolve_rx_bands(
+                    canon,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    emit_warnings=emit_warnings,
+                ),
+                False,
+            )
+        return (
+            [
+                resolve_band(
+                    canon,
+                    sample_rate=sample_rate,
+                    bit_ms=bit_ms,
+                    emit_warnings=emit_warnings,
+                )
+            ],
+            False,
+        )
+
+    # Legacy mode setting or bare defaults
+    env_mode_set = "SONICSHIELD_MODE" in os.environ
+    raw_mode = cfg.modem.mode.strip().lower()
+    if allow_auto and not env_mode_set and raw_mode == "audible":
+        return (
+            resolve_rx_bands(
+                "auto",
+                sample_rate=sample_rate,
+                bit_ms=bit_ms,
+                emit_warnings=emit_warnings,
+            ),
+            True,
+        )
+    if allow_auto:
+        return (
+            resolve_rx_bands(
+                raw_mode,
+                sample_rate=sample_rate,
+                bit_ms=bit_ms,
+                emit_warnings=emit_warnings,
+            ),
+            raw_mode in ("high", "auto"),
+        )
+    return (
+        [
+            resolve_band(
+                "audible" if raw_mode == "auto" else raw_mode,
+                sample_rate=sample_rate,
+                bit_ms=bit_ms,
+                emit_warnings=emit_warnings,
+            )
+        ],
+        raw_mode == "high",
+    )
+
+
+def format_tx_announcement(band: Band) -> str:
+    """Return mandatory visible TX carrier announcement line."""
+    visibility = "audible" if band.audible else "near-inaudible"
+    return f"TRANSMITTING band={band.name} f0={band.f0:.0f} f1={band.f1:.0f} ({visibility})"
 
 
 def preparse_config(

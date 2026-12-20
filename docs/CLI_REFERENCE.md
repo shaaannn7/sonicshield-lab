@@ -45,11 +45,11 @@ Run `airgap <command> --help` for full command options.
 Transmit words/sentences or calibration tones acoustically
 
 ```text
-usage: airgap tx [-h] [--config CONFIG] [--verbose] [--mode {audible,high}] [--f0 F0] [--f1 F1]
-                 [--sample-rate SAMPLE_RATE] [--profile {fast,robust,standard}] [--key KEY]
-                 [--key-file KEY_FILE] [--counter COUNTER] [--bit-ms BIT_MS] [--volume VOLUME]
-                 [--fec] [--delay DELAY] [--repeat REPEAT] [--gap GAP] [--calibrate]
-                 [--save-wav SAVE_WAV] [--no-play]
+usage: airgap tx [-h] [--config CONFIG] [--verbose] [--band {audible,normal,mid,ultrasonic,high}]
+                 [--mode {audible,high,mid}] [--f0 F0] [--f1 F1] [--sample-rate SAMPLE_RATE]
+                 [--profile {fast,robust,standard}] [--key KEY] [--key-file KEY_FILE]
+                 [--counter COUNTER] [--bit-ms BIT_MS] [--volume VOLUME] [--fec] [--delay DELAY]
+                 [--repeat REPEAT] [--gap GAP] [--calibrate] [--save-wav SAVE_WAV] [--no-play]
                  [--backend {auto,pw-play,paplay,aplay,sounddevice}] [--interactive] [--no-color]
                  [message]
 
@@ -62,11 +62,14 @@ options:
   -h, --help            show this help message and exit
   --config CONFIG       Path to TOML configuration file
   --verbose             Enable structured debug logging to stderr
-  --mode {audible,high}
-                        Frequency preset: 'audible' beeps (1.8/2.6 kHz, default) or 'high'
-                        (16.2/17.2 kHz)
-  --f0 F0               Override frequency for bit 0 (Hz)
-  --f1 F1               Override frequency for bit 1 (Hz)
+  --band {audible,normal,mid,ultrasonic,high}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz)
+  --mode {audible,high,mid}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --sample-rate SAMPLE_RATE
                         Sample rate in Hz (default: 48000)
   --profile {fast,robust,standard}
@@ -96,7 +99,7 @@ options:
 ```
 
 ### Interactive Prompt Commands (`airgap tx` with no payload)
-- `:audible` / `:high` — switch band (clears manual `--f0`/`--f1` overrides)
+- `:band <name>` / `:audible` / `:mid` / `:ultrasonic` / `:high` — switch band (clears manual `--f0`/`--f1` overrides)
 - `:fec on` / `:fec off` — toggle Reed-Solomon + CRC-16 frames (`v2`)
 - `:cal` — emit two-tone calibration sweep for `airgap check`
 - `:status` — print mode, baud rate, FEC, volume, last airtime estimate
@@ -108,9 +111,11 @@ options:
 Launch the projector-ready receiver HUD / decoder
 
 ```text
-usage: airgap rx [-h] [--config CONFIG] [--verbose] [--mode {auto,high,audible}] [--f0 F0]
-                 [--f1 F1] [--sample-rate SAMPLE_RATE] [--profile {fast,robust,standard}]
-                 [--key KEY] [--key-file KEY_FILE] [--bit-ms BIT_MS] [--snr SNR]
+usage: airgap rx [-h] [--config CONFIG] [--verbose]
+                 [--band {audible,normal,mid,ultrasonic,high,auto}]
+                 [--mode {audible,high,mid,auto}] [--f0 F0] [--f1 F1] [--sample-rate SAMPLE_RATE]
+                 [--profile {fast,robust,standard}] [--key KEY] [--key-file KEY_FILE]
+                 [--bit-ms BIT_MS] [--snr SNR]
                  [--backend {auto,parecord,pw-record,arecord,sounddevice}] [--source SOURCE]
                  [--list-devices] [--wav WAV] [--record RECORD] [--realtime] [--check]
                  [--check-seconds CHECK_SECONDS] [--plain] [--no-color]
@@ -121,11 +126,15 @@ options:
   -h, --help            show this help message and exit
   --config CONFIG       Path to TOML configuration file
   --verbose             Enable structured debug logging to stderr
-  --mode {auto,high,audible}
-                        Monitor 'auto' (both bands), 'high' (16.2/17.2 kHz), or 'audible' (1.8/2.6
-                        kHz)
-  --f0 F0               Custom bit-0 frequency (Hz)
-  --f1 F1               Custom bit-1 frequency (Hz)
+  --band {audible,normal,mid,ultrasonic,high,auto}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz), or 'auto' (scan
+                        all)
+  --mode {audible,high,mid,auto}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --sample-rate SAMPLE_RATE
                         Sample rate in Hz (default: 48000)
   --profile {fast,robust,standard}
@@ -158,7 +167,9 @@ options:
 Scan audible & ultrasonic bands for suspicious FSK transmissions
 
 ```text
-usage: airgap monitor [-h] [--config CONFIG] [--verbose] [--scan {all,audible,ultrasonic}]
+usage: airgap monitor [-h] [--config CONFIG] [--verbose] [--scan {all,audible,mid,ultrasonic}]
+                      [--band {audible,normal,mid,ultrasonic,high,auto}]
+                      [--mode {audible,high,mid,auto}] [--f0 F0] [--f1 F1]
                       [--sample-rate SAMPLE_RATE] [--confidence CONFIDENCE] [--cooldown COOLDOWN]
                       [--profile {fast,robust,standard}] [--key KEY] [--key-file KEY_FILE]
                       [--bit-ms BIT_MS] [--no-decode]
@@ -172,8 +183,17 @@ options:
   -h, --help            show this help message and exit
   --config CONFIG       Path to TOML configuration file
   --verbose             Enable structured debug logging to stderr
-  --scan {all,audible,ultrasonic}
+  --scan {all,audible,mid,ultrasonic}
                         Frequency regions to scan (default: all = audible + mid + ultrasonic)
+  --band {audible,normal,mid,ultrasonic,high,auto}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz), or 'auto' (scan
+                        all)
+  --mode {audible,high,mid,auto}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --sample-rate SAMPLE_RATE
                         Sample rate in Hz (default: 48000)
   --confidence CONFIDENCE
@@ -215,8 +235,11 @@ Listen for calibration tones and grade per-band microphone link
 Verify audio backends, hardware devices, config, and DSP loopback
 
 ```text
-usage: airgap preflight [-h] [--config CONFIG] [--verbose] [--sample-rate SAMPLE_RATE]
-                        [--bit-ms BIT_MS] [--no-self-test] [--strict] [--json]
+usage: airgap preflight [-h] [--config CONFIG] [--verbose]
+                        [--band {audible,normal,mid,ultrasonic,high,auto}]
+                        [--mode {audible,high,mid,auto}] [--f0 F0] [--f1 F1]
+                        [--sample-rate SAMPLE_RATE] [--bit-ms BIT_MS] [--no-self-test]
+                        [--no-live-probe] [--strict] [--json]
 
 SonicShield Lab — Audio, Config & DSP Preflight Check
 
@@ -224,10 +247,20 @@ options:
   -h, --help            show this help message and exit
   --config CONFIG       Path to TOML configuration file
   --verbose             Enable structured debug logging
+  --band {audible,normal,mid,ultrasonic,high,auto}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz), or 'auto' (scan
+                        all)
+  --mode {audible,high,mid,auto}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --sample-rate SAMPLE_RATE
                         Sample rate for DSP loopback check (default: 48000)
   --bit-ms BIT_MS       Bit duration in ms for DSP loopback check (default: 50)
   --no-self-test        Skip offline v1/v2 DSP roundtrip check
+  --no-live-probe       Skip live speaker-to-mic calibration tone level check
   --strict              Exit 1 on warnings as well as failures
   --json                Output JSON report
 ```
@@ -240,7 +273,8 @@ Generate a ready-to-play offline WAV classroom/stage deck
 usage: airgap pregen [-h] [--config CONFIG] [--verbose] [--out-dir OUT_DIR]
                      [--sample-rate SAMPLE_RATE] [--profile {fast,robust,standard}]
                      [--bit-ms BIT_MS] [--volume VOLUME] [--no-fec] [--dropout-ms DROPOUT_MS]
-                     [--message MESSAGE] [--mode {audible,high}] [--json]
+                     [--message MESSAGE] [--band {audible,normal,mid,ultrasonic,high}]
+                     [--mode {audible,high,mid}] [--f0 F0] [--f1 F1] [--json]
 
 SonicShield Lab — Offline Demo WAV Deck Pre-Generator
 
@@ -259,8 +293,14 @@ options:
   --dropout-ms DROPOUT_MS
                         Dropout length in ms for FEC demo WAV (0 disables; default: 120)
   --message MESSAGE     Optional extra custom message WAV
-  --mode {audible,high}
-                        Band for --message (default: audible)
+  --band {audible,normal,mid,ultrasonic,high}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz)
+  --mode {audible,high,mid}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --json                Print manifest JSON to stdout
 ```
 
@@ -270,8 +310,10 @@ Run Monte Carlo simulated channel reliability benchmarks
 
 ```text
 usage: airgap sweep [-h] [--trials TRIALS] [--profile {fast,robust,standard}] [--bit-ms BIT_MS]
-                    [--snr SNR] [--fec] [--modes {audible,high} [{audible,high} ...]] [--hard]
-                    [--seed SEED] [--json JSON] [--markdown [MARKDOWN]]
+                    [--snr SNR] [--fec]
+                    [--band {audible,normal,mid,ultrasonic,high,auto} [{audible,normal,mid,ultrasonic,high,auto} ...]]
+                    [--modes {audible,high,mid} [{audible,high,mid} ...]] [--f0 F0] [--f1 F1]
+                    [--hard] [--seed SEED] [--json JSON] [--markdown [MARKDOWN]]
                     [--check-thresholds CHECK_THRESHOLDS] [--workers WORKERS]
 
 Channel stress sweep benchmark for SonicShield Lab.
@@ -284,7 +326,12 @@ options:
   --bit-ms BIT_MS       Bit duration in ms (default: 50 or --profile default)
   --snr SNR             receiver sync SNR threshold
   --fec                 transmit v2 frames (Reed-Solomon + CRC-16)
-  --modes {audible,high} [{audible,high} ...]
+  --band {audible,normal,mid,ultrasonic,high,auto} [{audible,normal,mid,ultrasonic,high,auto} ...]
+                        Band(s) to evaluate ('audible', 'mid', 'ultrasonic', or 'auto' for all
+                        presets)
+  --modes {audible,high,mid} [{audible,high,mid} ...]
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --hard                venue-realistic stress set
   --seed SEED           Deterministic RNG seed (default: 2026)
   --json JSON           Write structured JSON results to PATH
@@ -301,11 +348,12 @@ Launch the local-only FastAPI + React live web dashboard
 
 ```text
 usage: airgap web [-h] [--config CONFIG] [--verbose] [--host HOST] [--port PORT]
-                  [--mode {auto,audible,high}] [--profile {fast,robust,standard}]
-                  [--bit-ms BIT_MS] [--fec] [--sample-rate SAMPLE_RATE] [--snr SNR]
-                  [--scan {all,audible,ultrasonic}] [--confidence CONFIDENCE] [--mic]
-                  [--source SOURCE] [--backend BACKEND] [--wav WAV] [--open] [--key KEY]
-                  [--key-file KEY_FILE]
+                  [--band {audible,normal,mid,ultrasonic,high,auto}]
+                  [--mode {audible,high,mid,auto}] [--f0 F0] [--f1 F1]
+                  [--profile {fast,robust,standard}] [--bit-ms BIT_MS] [--fec]
+                  [--sample-rate SAMPLE_RATE] [--snr SNR] [--scan {all,audible,mid,ultrasonic}]
+                  [--confidence CONFIDENCE] [--mic] [--source SOURCE] [--backend BACKEND]
+                  [--wav WAV] [--open] [--key KEY] [--key-file KEY_FILE]
 
 Launch the local-only SonicShield Lab FastAPI + React web dashboard.
 
@@ -316,8 +364,15 @@ options:
   --host HOST           Bind address (default loopback 127.0.0.1; avoid exposing on untrusted
                         networks)
   --port PORT           TCP listen port (default: 8765)
-  --mode {auto,audible,high}
-                        Initial receiver band mode (default: auto)
+  --band {audible,normal,mid,ultrasonic,high,auto}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz), or 'auto' (scan
+                        all)
+  --mode {audible,high,mid,auto}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --profile {fast,robust,standard}
                         Reliability preset: 'fast' (30ms v1), 'standard' (50ms v2 FEC), 'robust'
                         (100ms v2 FEC)
@@ -326,7 +381,7 @@ options:
   --sample-rate SAMPLE_RATE
                         DSP sample rate in Hz (default: 48000)
   --snr SNR             Demodulator SNR lock threshold (default: 2.2)
-  --scan {all,audible,ultrasonic}
+  --scan {all,audible,mid,ultrasonic}
                         IDS monitor frequency scope (default: all)
   --confidence CONFIDENCE
                         IDS monitor alert confidence threshold (default: 0.62)
@@ -345,8 +400,10 @@ options:
 Collect a redacted diagnostics support bundle (no keys or audio by default)
 
 ```text
-usage: airgap doctor [-h] [--config CONFIG] [--verbose] [--out OUT] [--json] [--no-self-test]
-                     [--attach-wav ATTACH_WAV]
+usage: airgap doctor [-h] [--config CONFIG] [--verbose]
+                     [--band {audible,normal,mid,ultrasonic,high,auto}]
+                     [--mode {audible,high,mid,auto}] [--f0 F0] [--f1 F1] [--out OUT] [--json]
+                     [--no-self-test] [--attach-wav ATTACH_WAV]
 
 Collect a redacted SonicShield Lab diagnostics bundle (excludes keys and audio by default).
 
@@ -354,6 +411,15 @@ options:
   -h, --help            show this help message and exit
   --config CONFIG       Path to TOML configuration file
   --verbose             Enable structured debug logging
+  --band {audible,normal,mid,ultrasonic,high,auto}
+                        Frequency band preset: 'audible' (alias 'normal', 1.8/2.6 kHz), 'mid'
+                        (7.2/8.1 kHz), 'ultrasonic' (alias 'high', 16.2/17.2 kHz), or 'auto' (scan
+                        all)
+  --mode {audible,high,mid,auto}
+                        Legacy frequency selector alias for --band (kept for backward
+                        compatibility)
+  --f0 F0               Custom bit-0 carrier frequency (Hz)
+  --f1 F1               Custom bit-1 carrier frequency (Hz)
   --out OUT             Write zipped diagnostics bundle to PATH (.zip)
   --json                Print full diagnostics JSON to stdout
   --no-self-test        Skip DSP loopback self-test

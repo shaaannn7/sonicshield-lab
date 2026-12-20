@@ -31,13 +31,21 @@ from sonicshield_lab.audio.backends import (
 )
 from sonicshield_lab.cli.common import (
     add_auth_args,
+    add_band_args,
     add_profile_arg,
     bounded_arg,
     preparse_config,
     resolve_auth_key,
+    resolve_cli_bands,
     resolve_profile_args,
 )
 from sonicshield_lab.config import SonicShieldConfig
+from sonicshield_lab.core.bands import (
+    Band,
+    band_from_frequency_mode,
+    collect_band_warnings,
+    resolve_rx_bands,
+)
 from sonicshield_lab.core.link import (
     GOOD_SNR,
     MARGINAL_SNR,
@@ -49,7 +57,6 @@ from sonicshield_lab.core.link import (
 from sonicshield_lab.core.link import MAX_EQUALIZABLE_TILT_DB as MAX_EQUALIZABLE_TILT_DB
 from sonicshield_lab.core.modem import (
     FEC_HEADER_PARITY,
-    MODE_PRESETS,
     BandMetrics,
     FrequencyMode,
     ReceiverEvent,
@@ -126,26 +133,30 @@ def resolve_recorder(backend: str, sample_rate: int, source: str | None) -> tupl
 
 def resolve_modes(args: argparse.Namespace) -> list[FrequencyMode]:
     """Resolve list of FSK modes to monitor simultaneously."""
-    if args.f0 is not None or args.f1 is not None:
-        if args.f0 is None or args.f1 is None:
-            raise ValueError("Provide both --f0 and --f1 when overriding frequencies")
-        if abs(args.f1 - args.f0) < 250.0:
-            raise ValueError("Custom --f0 and --f1 must be at least 250 Hz apart")
-        if max(args.f0, args.f1) >= args.sample_rate * 0.47:
-            raise ValueError(
-                f"Frequencies ({args.f0}, {args.f1} Hz) are too close to Nyquist ({args.sample_rate / 2} Hz)"
-            )
-        return [
-            FrequencyMode(
-                name="custom",
-                label=f"Custom ({args.f0:.0f} / {args.f1:.0f} Hz)",
-                f0=float(args.f0),
-                f1=float(args.f1),
-            )
-        ]
-    if args.mode == "auto":
-        return [MODE_PRESETS["high"], MODE_PRESETS["audible"]]
-    return [MODE_PRESETS[args.mode]]
+    resolved = getattr(args, "_resolved_bands", None)
+    legacy_high = bool(getattr(args, "_legacy_high", False))
+    if isinstance(resolved, list) and resolved and all(isinstance(b, Band) for b in resolved):
+        return [b.to_frequency_mode(legacy_high_name=legacy_high) for b in resolved]
+
+    sr = int(getattr(args, "sample_rate", 48000))
+    bms = int(getattr(args, "bit_ms", None) or 50)
+    cli_band = getattr(args, "band", None)
+    cli_mode = getattr(args, "mode", None)
+    cli_f0 = getattr(args, "f0", None)
+    cli_f1 = getattr(args, "f1", None)
+    if cli_band is not None and cli_mode is not None:
+        raise ValueError("Pass either --band or legacy --mode, not both")
+    if (cli_band is not None or cli_mode is not None) and (cli_f0 is not None or cli_f1 is not None):
+        raise ValueError("Specify either --band/--mode preset OR custom --f0/--f1 frequencies, not both")
+    if cli_f0 is not None or cli_f1 is not None:
+        bands = resolve_rx_bands(None, f0=cli_f0, f1=cli_f1, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+        return [b.to_frequency_mode(legacy_high_name=False) for b in bands]
+    if cli_band is not None:
+        bands = resolve_rx_bands(cli_band, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+        return [b.to_frequency_mode(legacy_high_name=False) for b in bands]
+    raw_mode = cli_mode or "auto"
+    bands = resolve_rx_bands(raw_mode, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+    return [b.to_frequency_mode(legacy_high_name=(raw_mode in ("high", "auto"))) for b in bands]
 
 
 @dataclass
@@ -1203,7 +1214,12 @@ def apply_events(
             sfd_tag = "v3.AUTH" if ev.frame_version == 3 else ("v2.FEC" if ev.frame_version == 2 else "v1")
             log_audit(ui, "LOCK", f"{ev.mode.name.upper()} {sfd_tag} ({ev.snr:.1f}x)")
             if plain:
-                print(f"[{ts}] SYNC_LOCKED mode={ev.mode.name} snr={ev.snr:.1f}", flush=True)
+                bname = band_from_frequency_mode(ev.mode).name
+                print(
+                    f"[{ts}] SYNC_LOCKED mode={ev.mode.name} snr={ev.snr:.1f} "
+                    f"band={bname} f0={ev.mode.f0:.0f} f1={ev.mode.f1:.0f}",
+                    flush=True,
+                )
 
         elif ev.kind == "byte":
             ui.expected_len = ev.expected_len
@@ -1325,12 +1341,14 @@ def apply_events(
             )
             log_audit(ui, audit_tag, audit_msg)
             if plain:
+                bname = band_from_frequency_mode(ev.mode).name
                 extra = f" fec_fixed={ev.fec_corrected}" if ev.frame_version in (2, 3) else ""
                 tail = ""
                 if ev.frame_version == 3:
                     tail += f" ver=3 auth={ev.auth_status} ctr={ev.auth_counter}"
                 if ev.chunk_total > 1:
                     tail += f" msg=0x{ev.msg_id:04X} chunk={ev.chunk_index + 1}/{ev.chunk_total}"
+                tail += f" band={bname} f0={ev.mode.f0:.0f} f1={ev.mode.f1:.0f}"
                 print(
                     f"[{ts}] FRAME_OK mode={ev.mode.name} crc={_crc_hex(ev.crc_actual, ev)}{extra} text={raw_text!r}{tail}",
                     flush=True,
@@ -1371,10 +1389,12 @@ def apply_events(
             )
             log_audit(ui, "MSG", f"msg=0x{ev.msg_id:04X} {ev.chunk_total}ch {len(ev.message_bytes)}B 0x{ev.crc_actual:04X}")
             if plain:
+                bname = band_from_frequency_mode(ev.mode).name
                 auth_part = f" auth={ev.auth_status}" if ev.frame_version == 3 else ""
                 print(
                     f"[{ts}] MESSAGE_OK mode={ev.mode.name} chunks={ev.chunk_total} "
-                    f"msg=0x{ev.msg_id:04X} crc=0x{ev.crc_actual:04X}{auth_part} text={raw_text!r}",
+                    f"msg=0x{ev.msg_id:04X} crc=0x{ev.crc_actual:04X}{auth_part} text={raw_text!r} "
+                    f"band={bname} f0={ev.mode.f0:.0f} f1={ev.mode.f1:.0f}",
                     flush=True,
                 )
 
@@ -1601,26 +1621,35 @@ def format_check_report(bands: list[BandCheck], ui: ReceiverUiState, snr_thresho
         + ("   !! CLIPPING SEEN" if ui.level_warn.startswith("CLIPPING") else ""),
         f"  (receiver locks at {snr_threshold:.1f}x; GOOD >= {GOOD_SNR:.0f}x on both tones)",
         "",
-        f"  {'band':<9}{'f0 SNR':>9}{'f1 SNR':>9}{'tilt':>9}   verdict",
+        f"  {'band':<11}{'f0 SNR':>9}{'f1 SNR':>9}{'tilt':>9}   verdict",
     ]
-    best_name = None
+    best_band_name = None
+    best_mode_obj: FrequencyMode | None = None
     best_score = 0.0
     for b in bands:
+        canon_name = band_from_frequency_mode(b.mode).name
         tilt = b.tilt_db
         tilt_txt = f"{tilt:+.1f} dB" if tilt is not None and min(b.best0, b.best1) >= WEAK_SNR else "--"
         lines.append(
-            f"  {b.mode.name.upper():<9}{b.best0:8.1f}x{b.best1:8.1f}x{tilt_txt:>10}   "
+            f"  {canon_name.upper():<11}{b.best0:8.1f}x{b.best1:8.1f}x{tilt_txt:>10}   "
             f"{classify_link(b.best0, b.best1, tilt)}"
         )
         score = min(b.best0, b.best1)
         if score > best_score:
-            best_name, best_score = b.mode.name, score
+            best_band_name = canon_name
+            best_mode_obj = b.mode
+            best_score = score
     lines.append("")
-    if best_name is not None and best_score >= GOOD_SNR:
-        lines.append(f"  -> Use --mode {best_name} on the transmitter. Both tones arrive comfortably.")
-    elif best_name is not None and best_score >= MARGINAL_SNR:
+    if best_band_name is not None and best_score >= GOOD_SNR:
+        hint = (
+            f"--f0 {best_mode_obj.f0:.0f} --f1 {best_mode_obj.f1:.0f}"
+            if best_band_name == "custom" and best_mode_obj is not None
+            else f"--band {best_band_name}"
+        )
+        lines.append(f"  -> Use {hint} on the transmitter. Both tones arrive comfortably.")
+    elif best_band_name is not None and best_score >= MARGINAL_SNR:
         lines.append(
-            f"  -> {best_name.upper()} works but with little margin: raise TX volume, move the speaker closer,"
+            f"  -> {best_band_name.upper()} works but with little margin: raise TX volume, move the speaker closer,"
             " or use --bit-ms 100 on both laptops (and --fec on the transmitter)."
         )
     else:
@@ -1669,7 +1698,7 @@ def run_link_check(
         capture = resolve_capture_backend(args.backend, args.sample_rate, args.source)
         total = float(args.check_seconds)
         print(
-            f"Link check via {capture.display_label}: run  airgap tx --calibrate --mode <high|audible>  "
+            f"Link check via {capture.display_label}: run  airgap tx --calibrate --band <audible|mid|ultrasonic>  "
             f"on the transmitter now ({total:.0f} s window).",
             flush=True,
         )
@@ -1708,7 +1737,6 @@ def list_devices() -> int:
 def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None = None) -> argparse.Namespace:
     """Parse CLI options for the live FSK receiver."""
     known, resolved_cfg = preparse_config(argv, cfg=cfg)
-    default_mode = resolved_cfg.modem.mode if resolved_cfg.modem.mode in ("auto", "high", "audible") else "auto"
     default_backend = (
         resolved_cfg.rx.capture_backend
         if resolved_cfg.rx.capture_backend in ("auto", "parecord", "pw-record", "arecord", "sounddevice")
@@ -1720,14 +1748,7 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     )
     parser.add_argument("--config", type=Path, default=known.config, help="Path to TOML configuration file")
     parser.add_argument("--verbose", action="store_true", help="Enable structured debug logging to stderr")
-    parser.add_argument(
-        "--mode",
-        choices=["auto", "high", "audible"],
-        default=default_mode,
-        help="Monitor 'auto' (both bands), 'high' (16.2/17.2 kHz), or 'audible' (1.8/2.6 kHz)",
-    )
-    parser.add_argument("--f0", type=float, default=None, help="Custom bit-0 frequency (Hz)")
-    parser.add_argument("--f1", type=float, default=None, help="Custom bit-1 frequency (Hz)")
+    add_band_args(parser, allow_auto=True)
     parser.add_argument(
         "--sample-rate",
         type=bounded_arg(int, 8000, 192000, "--sample-rate"),
@@ -1791,6 +1812,23 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
     resolve_profile_args(args, resolved_cfg, include_fec=False)
     if args.record is not None and args.wav is not None:
         parser.error("--record saves live microphone audio; it cannot be combined with --wav")
+    bands, legacy_high = resolve_cli_bands(args, resolved_cfg, allow_auto=True, emit_warnings=False)
+    args._resolved_bands = bands
+    args._legacy_high = legacy_high
+    args._band_warnings = [
+        msg for b in bands for msg in collect_band_warnings(b, sample_rate=args.sample_rate)
+    ]
+    if len(bands) > 1:
+        args.band = "auto"
+        args.mode = "auto"
+    elif bands[0].name == "custom":
+        args.band = "custom"
+        args.mode = "custom"
+        args.f0 = bands[0].f0
+        args.f1 = bands[0].f1
+    else:
+        args.band = bands[0].name
+        args.mode = "high" if (legacy_high and bands[0].name == "ultrasonic") else bands[0].name
     return args
 
 
@@ -1821,6 +1859,9 @@ def main(argv: list[str] | None = None) -> int:
 def _run(args: argparse.Namespace) -> int:
     if args.list_devices:
         return list_devices()
+
+    for warn_msg in getattr(args, "_band_warnings", ()):
+        print(f"warning: {warn_msg}", file=sys.stderr)
 
     auth_key = resolve_auth_key(args)
     modes = resolve_modes(args)

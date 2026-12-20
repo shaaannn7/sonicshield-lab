@@ -11,10 +11,19 @@ from pathlib import Path
 
 import numpy as np
 
-from sonicshield_lab.cli.common import add_profile_arg, bounded_arg, preparse_config, resolve_profile_args
+from sonicshield_lab.cli.common import (
+    add_band_args,
+    add_profile_arg,
+    bounded_arg,
+    preparse_config,
+    resolve_cli_bands,
+    resolve_profile_args,
+)
 from sonicshield_lab.config import SonicShieldConfig
+from sonicshield_lab.core.bands import Band, collect_band_warnings
 from sonicshield_lab.core.modem import (
     MODE_PRESETS,
+    FrequencyMode,
     crc8,
     crc16_ccitt,
     synthesize_calibration_samples,
@@ -63,14 +72,89 @@ def generate_deck(
     dropout_ms: int = 120,
     custom_message: str | None = None,
     custom_mode: str = "audible",
+    selected_band: Band | None = None,
 ) -> list[PregenItem]:
     """Generate a curated offline WAV deck, ``MANIFEST.json``, and ``DECK.txt``."""
     out_dir.mkdir(parents=True, exist_ok=True)
     items: list[PregenItem] = []
 
-    for mode_name, fname in (("audible", "00_cal_audible.wav"), ("high", "00_cal_high.wav")):
-        mode = MODE_PRESETS[mode_name]
-        sig = synthesize_calibration_samples(mode, sample_rate=sample_rate, tone_ms=1500, volume=volume)
+    if selected_band is not None:
+        sel_mode = selected_band.to_frequency_mode()
+        cal_pairs: list[tuple[str, FrequencyMode, str]] = [
+            (selected_band.name, sel_mode, f"00_cal_{selected_band.name}.wav"),
+        ]
+        clips_ext: list[tuple[str, FrequencyMode, str, bool, str, int, str]] = [
+            (
+                f"01_{selected_band.name}_hello.wav",
+                sel_mode,
+                selected_band.name,
+                False,
+                f"SONICSHIELD_{selected_band.name.upper()}_2026",
+                0,
+                f"{selected_band.description} v1 demo",
+            ),
+        ]
+        if include_fec:
+            clips_ext.append(
+                (
+                    f"02_{selected_band.name}_fec.wav",
+                    sel_mode,
+                    selected_band.name,
+                    True,
+                    "REED_SOLOMON_FIXED_2026",
+                    0,
+                    f"{selected_band.description} v2 FEC",
+                )
+            )
+            if dropout_ms > 0:
+                clips_ext.append(
+                    (
+                        f"03_{selected_band.name}_dropout_recovery.wav",
+                        sel_mode,
+                        selected_band.name,
+                        True,
+                        "DROPOUT_REPAIRED_BY_FEC",
+                        dropout_ms,
+                        f"{dropout_ms} ms mid-frame dropout repaired cleanly by RS",
+                    )
+                )
+        if custom_message:
+            clips_ext.append(
+                ("04_custom_message.wav", sel_mode, selected_band.name, include_fec, custom_message, 0, "Custom message")
+            )
+    else:
+        cal_pairs = [
+            ("audible", MODE_PRESETS["audible"], "00_cal_audible.wav"),
+            ("high", MODE_PRESETS["high"], "00_cal_high.wav"),
+        ]
+        clips_ext = [
+            ("01_audible_hello.wav", MODE_PRESETS["audible"], "audible", False, "SONICSHIELD_DEMO_2026", 0, "Audible R2-D2 style demo"),
+            ("02_high_silent.wav", MODE_PRESETS["high"], "high", False, "AIRGAP_SIGNAL_VERIFIED", 0, "16.2/17.2 kHz high-band demo"),
+        ]
+        if include_fec:
+            clips_ext.append(
+                ("03_fec_resilient.wav", MODE_PRESETS["audible"], "audible", True, "REED_SOLOMON_FIXED_2026", 0, "Clean v2 FEC frame")
+            )
+            if dropout_ms > 0:
+                clips_ext.append(
+                    (
+                        "04_fec_dropout_recovery.wav",
+                        MODE_PRESETS["audible"],
+                        "audible",
+                        True,
+                        "DROPOUT_REPAIRED_BY_FEC",
+                        dropout_ms,
+                        f"{dropout_ms} ms mid-frame dropout repaired mathematically by RS",
+                    )
+                )
+        if custom_message:
+            cmode = MODE_PRESETS.get(custom_mode, MODE_PRESETS["audible"])
+            clips_ext.append(
+                ("05_custom_message.wav", cmode, cmode.name, include_fec, custom_message, 0, "Custom message")
+            )
+
+    for mode_name, mode_obj, fname in cal_pairs:
+        sig = synthesize_calibration_samples(mode_obj, sample_rate=sample_rate, tone_ms=1500, volume=volume)
         write_wav(out_dir / fname, sig, sample_rate=sample_rate)
         items.append(
             PregenItem(
@@ -81,41 +165,16 @@ def generate_deck(
                 payload_text="",
                 checksum_hex="--",
                 duration_sec=round(sig.size / float(sample_rate), 3),
-                note=f"2-tone check ({mode.f0:.0f}/{mode.f1:.0f} Hz)",
+                note=f"2-tone check ({mode_obj.f0:.0f}/{mode_obj.f1:.0f} Hz)",
             )
-        )
-
-    clips: list[tuple[str, str, bool, str, int, str]] = [
-        ("01_audible_hello.wav", "audible", False, "SONICSHIELD_DEMO_2026", 0, "Audible R2-D2 style demo"),
-        ("02_high_silent.wav", "high", False, "AIRGAP_SIGNAL_VERIFIED", 0, "16.2/17.2 kHz high-band demo"),
-    ]
-    if include_fec:
-        clips.append(
-            ("03_fec_resilient.wav", "audible", True, "REED_SOLOMON_FIXED_2026", 0, "Clean v2 FEC frame")
-        )
-        if dropout_ms > 0:
-            clips.append(
-                (
-                    "04_fec_dropout_recovery.wav",
-                    "audible",
-                    True,
-                    "DROPOUT_REPAIRED_BY_FEC",
-                    dropout_ms,
-                    f"{dropout_ms} ms mid-frame dropout repaired mathematically by RS",
-                )
-            )
-    if custom_message:
-        clips.append(
-            ("05_custom_message.wav", custom_mode, include_fec, custom_message, 0, "Custom message")
         )
 
     lead = np.zeros(int(sample_rate * 0.20), dtype=np.float64)
     tail = np.zeros(int(sample_rate * 0.20), dtype=np.float64)
-    for fname, mode_name, fec, text, drop_ms, note in clips:
-        mode = MODE_PRESETS[mode_name]
+    for fname, mode_obj, mode_name, fec, text, drop_ms, note in clips_ext:
         raw = text.encode("utf-8")
         frame_sig = synthesize_fsk_samples(
-            raw, mode, sample_rate=sample_rate, bit_ms=bit_ms, volume=volume, fec=fec
+            raw, mode_obj, sample_rate=sample_rate, bit_ms=bit_ms, volume=volume, fec=fec
         )
         if drop_ms > 0:
             frame_sig = _inject_midframe_dropout(frame_sig, sample_rate, drop_ms)
@@ -199,10 +258,23 @@ def parse_args(argv: list[str] | None = None, *, cfg: SonicShieldConfig | None =
         help="Dropout length in ms for FEC demo WAV (0 disables; default: 120)",
     )
     ap.add_argument("--message", type=str, default=None, help="Optional extra custom message WAV")
-    ap.add_argument("--mode", choices=["audible", "high"], default="audible", help="Band for --message (default: audible)")
+    add_band_args(ap, allow_auto=False)
     ap.add_argument("--json", action="store_true", help="Print manifest JSON to stdout")
     args = ap.parse_args(argv)
     resolve_profile_args(args, resolved_cfg, include_fec=False)
+    has_explicit_band = any(
+        getattr(args, attr, None) is not None for attr in ("band", "f0", "f1")
+    )
+    if has_explicit_band or getattr(args, "mode", None) is not None:
+        bands, legacy_high = resolve_cli_bands(args, resolved_cfg, allow_auto=False, emit_warnings=False)
+        sel = bands[0]
+        args._band_warnings = collect_band_warnings(sel, sample_rate=args.sample_rate)
+        args._selected_band = sel if (args.band is not None or args.f0 is not None or args.f1 is not None or sel.name == "mid") else None
+        args.mode = "high" if (legacy_high and sel.name == "ultrasonic") else sel.name
+    else:
+        args._selected_band = None
+        args._band_warnings = []
+        args.mode = "audible"
     return args
 
 
@@ -213,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     configure_logging(verbose=args.verbose)
+    for warn_msg in getattr(args, "_band_warnings", ()):
+        print(f"warning: {warn_msg}", file=sys.stderr)
     items = generate_deck(
         args.out_dir,
         sample_rate=args.sample_rate,
@@ -222,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         dropout_ms=args.dropout_ms,
         custom_message=args.message,
         custom_mode=args.mode,
+        selected_band=getattr(args, "_selected_band", None),
     )
     if args.json:
         print(json.dumps({"out_dir": str(args.out_dir), "items": [asdict(i) for i in items]}, indent=2))
