@@ -1,14 +1,14 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:525a60e1-8c2f-5ae8-8eda-cb2487f68c85",
+  "serialNumber": "urn:uuid:1480509f-a260-5023-afbf-4e5b2e27be30",
   "version": 1,
   "metadata": {
     "component": {
       "type": "application",
-      "bom-ref": "pkg:pypi/sonicshield-lab@0.2.0",
+      "bom-ref": "pkg:pypi/sonicshield-lab@0.3.0",
       "name": "sonicshield-lab",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "licenses": [
         {
           "license": {

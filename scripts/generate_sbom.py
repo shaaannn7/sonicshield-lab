@@ -49,7 +49,7 @@ def _py_component(
 
 
 def build_sbom(root: Path) -> dict[str, Any]:
-    sys_path_version = "0.2.0"
+    sys_path_version = "0.3.0"
     init_py = root / "src" / "sonicshield_lab" / "__init__.py"
     for line in init_py.read_text(encoding="utf-8").splitlines():
         if line.startswith("__version__"):

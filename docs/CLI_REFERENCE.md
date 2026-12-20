@@ -1,4 +1,4 @@
-# SonicShield Lab CLI Reference (`v0.2.0`)
+# SonicShield Lab CLI Reference (`v0.3.0`)
 
 *Auto-generated from live `argparse` definitions via `scripts/generate_cli_docs.py`.*
 

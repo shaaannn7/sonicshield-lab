@@ -23,7 +23,7 @@ See [`BAND_SPEC.md`](BAND_SPEC.md) for the formal frequency-band registry, `min_
 
 ```text
 src/sonicshield_lab/
-  __init__.py          # __version__ = "0.2.0", public re-exports
+  __init__.py          # __version__ = "0.3.0", public re-exports
   config.py            # TOML configuration + env + CLI precedence
   logging_config.py    # Structured Python logging setup (--verbose)
   core/
