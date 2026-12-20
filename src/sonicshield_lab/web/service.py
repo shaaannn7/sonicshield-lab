@@ -27,6 +27,17 @@ from sonicshield_lab.audio.backends import (
     resolve_capture_backend,
     resolve_playback_backend,
 )
+from sonicshield_lab.core.bands import (
+    AUDIBLE_MAX_HZ,
+    BAND_PRESETS,
+    NYQUIST_SAFETY_RATIO,
+    WARN_ROLLOFF_HZ,
+    Band,
+    collect_band_warnings,
+    min_tone_separation_hz,
+    resolve_band,
+    resolve_rx_bands,
+)
 from sonicshield_lab.core.detector import (
     DEFAULT_SCAN_BANDS,
     AcousticMonitor,
@@ -75,12 +86,31 @@ def _now_hms() -> str:
     return datetime.datetime.now().strftime("%H:%M:%S")
 
 
-def _select_modes(mode_name: str) -> list[FrequencyMode]:
+def _select_modes(
+    mode_name: str,
+    *,
+    sample_rate: int = 48000,
+    bit_ms: int = 50,
+    f0: float | None = None,
+    f1: float | None = None,
+) -> list[FrequencyMode]:
+    if f0 is not None or f1 is not None:
+        eff_name = None if mode_name in ("custom", "") else mode_name
+        band = resolve_band(eff_name, f0=f0, f1=f1, sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
+        return [band.to_frequency_mode()]
     if mode_name == "auto":
-        return [MODE_PRESETS["high"], MODE_PRESETS["audible"]]
-    if mode_name in MODE_PRESETS:
-        return [MODE_PRESETS[mode_name]]
-    raise ValueError(f"Unsupported mode {mode_name!r}; expected 'auto', 'audible', or 'high'")
+        return [
+            b.to_frequency_mode(legacy_high_name=True)
+            for b in resolve_rx_bands("auto", sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
+        ]
+    if mode_name == "high":
+        return [resolve_band("ultrasonic", sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False).to_frequency_mode(legacy_high_name=True)]
+    if mode_name in ("audible", "normal", "mid", "ultrasonic"):
+        band = resolve_band(mode_name, sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
+        return [band.to_frequency_mode()]
+    raise ValueError(
+        f"Unsupported band/mode {mode_name!r}; expected 'auto', 'audible', 'mid', 'ultrasonic', 'high', or 'custom'"
+    )
 
 
 def _select_scan_bands(scan_name: str) -> tuple[BandScanSpec, ...]:
@@ -88,7 +118,7 @@ def _select_scan_bands(scan_name: str) -> tuple[BandScanSpec, ...]:
         return DEFAULT_SCAN_BANDS
     matched = tuple(spec for spec in DEFAULT_SCAN_BANDS if spec.name == scan_name)
     if not matched:
-        raise ValueError(f"Unsupported scan scope {scan_name!r}; expected 'all', 'audible', or 'ultrasonic'")
+        raise ValueError(f"Unsupported scan scope {scan_name!r}; expected 'all', 'audible', 'mid', or 'ultrasonic'")
     return matched
 
 
@@ -144,6 +174,9 @@ class DashboardEngine:
         *,
         sample_rate: int = 48000,
         mode: str = "auto",
+        band: str | None = None,
+        f0: float | None = None,
+        f1: float | None = None,
         profile: str | None = None,
         bit_ms: int | None = None,
         fec: bool | None = None,
@@ -156,7 +189,6 @@ class DashboardEngine:
     ) -> None:
         self._lock = threading.RLock()
         self.sample_rate = sample_rate
-        self.mode = mode
         self.snr = snr
         self.scan = scan
         self.confidence = confidence
@@ -177,6 +209,31 @@ class DashboardEngine:
             self.bit_ms = 50 if bit_ms is None else bit_ms
             self.fec = False if fec is None else fec
 
+        if f0 is not None or f1 is not None:
+            resolved = resolve_band(None, f0=f0, f1=f1, sample_rate=sample_rate, bit_ms=self.bit_ms, emit_warnings=False)
+            self.band = "custom"
+            self.mode = "custom"
+            self.f0: float | None = resolved.f0
+            self.f1: float | None = resolved.f1
+        else:
+            chosen = band if band is not None else mode
+            norm = chosen.strip().lower()
+            if norm == "high":
+                self.band = "ultrasonic"
+                self.mode = "high"
+            elif norm == "normal":
+                self.band = "audible"
+                self.mode = "audible"
+            elif norm == "auto":
+                self.band = "auto"
+                self.mode = "auto"
+            else:
+                b_obj = resolve_band(norm, sample_rate=sample_rate, bit_ms=self.bit_ms, emit_warnings=False)
+                self.band = b_obj.name
+                self.mode = b_obj.name
+            self.f0 = None
+            self.f1 = None
+
         self.level_db: float = -96.0
         self.peak_db: float = -96.0
         self.level_warn: str = ""
@@ -194,6 +251,8 @@ class DashboardEngine:
         self.last_integrity: str = ""
         self.last_badge: str = ""
         self.status_updated_mono: float = 0.0
+        self.tx_active: bool = False
+        self.tx_banner: str = ""
 
         self.messages: deque[dict[str, Any]] = deque(maxlen=100)
         self.alerts: deque[dict[str, Any]] = deque(maxlen=100)
@@ -211,8 +270,17 @@ class DashboardEngine:
         self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
         self._rebuild_dsp()
 
+    def _active_bands_list(self) -> list[Band]:
+        if self.band == "custom" and self.f0 is not None and self.f1 is not None:
+            return [resolve_band(None, f0=self.f0, f1=self.f1, sample_rate=self.sample_rate, bit_ms=self.bit_ms, emit_warnings=False)]
+        return resolve_rx_bands(self.band, sample_rate=self.sample_rate, bit_ms=self.bit_ms, emit_warnings=False)
+
     def _rebuild_dsp(self) -> None:
-        modes = _select_modes(self.mode)
+        legacy_high = self.mode in ("high", "auto")
+        modes = [
+            b.to_frequency_mode(legacy_high_name=legacy_high)
+            for b in self._active_bands_list()
+        ]
         bands = _select_scan_bands(self.scan)
         self.replay_guard = ReplayGuard()
         self.demod = StreamDemodulator(
@@ -319,6 +387,25 @@ class DashboardEngine:
             )
         return out
 
+    def _active_markers_snapshot(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": d.mode.name,
+                "f0_hz": d.mode.f0,
+                "f1_hz": d.mode.f1,
+                "audible": max(d.mode.f0, d.mode.f1) < AUDIBLE_MAX_HZ,
+            }
+            for d in self.demod.demodulators
+        ]
+
+    def _band_warnings_snapshot(self) -> list[str]:
+        out: list[str] = []
+        for b in self._active_bands_list():
+            for w in collect_band_warnings(b, sample_rate=self.sample_rate):
+                if w not in out:
+                    out.append(w)
+        return out
+
     def snapshot(self) -> dict[str, Any]:
         """Return full JSON-serializable state snapshot."""
         with self._lock:
@@ -338,7 +425,32 @@ class DashboardEngine:
                     }
                     for name, p in PROFILE_PRESETS.items()
                 },
+                "band": self.band,
                 "mode": self.mode,
+                "f0_hz": self.f0,
+                "f1_hz": self.f1,
+                "active_markers": self._active_markers_snapshot(),
+                "band_presets": {
+                    key: {
+                        "name": b.name,
+                        "f0_hz": b.f0,
+                        "f1_hz": b.f1,
+                        "description": b.description,
+                        "audible": b.audible,
+                    }
+                    for key, b in BAND_PRESETS.items()
+                },
+                "band_bounds": {
+                    "min_hz": 500.0,
+                    "max_hz": 22500.0,
+                    "nyquist_limit_hz": round(NYQUIST_SAFETY_RATIO * self.sample_rate, 1),
+                    "min_sep_hz": min_tone_separation_hz(self.bit_ms),
+                    "warn_rolloff_hz": WARN_ROLLOFF_HZ,
+                    "audible_max_hz": AUDIBLE_MAX_HZ,
+                },
+                "band_warnings": self._band_warnings_snapshot(),
+                "tx_active": self.tx_active,
+                "tx_banner": self.tx_banner,
                 "bit_ms": self.bit_ms,
                 "fec": self.fec,
                 "snr": self.snr,
@@ -381,7 +493,13 @@ class DashboardEngine:
                 "type": "telemetry",
                 "ts_hms": _now_hms(),
                 "profile": self.profile or "custom",
+                "band": self.band,
                 "mode": self.mode,
+                "f0_hz": self.f0,
+                "f1_hz": self.f1,
+                "active_markers": self._active_markers_snapshot(),
+                "tx_active": self.tx_active,
+                "tx_banner": self.tx_banner,
                 "bit_ms": self.bit_ms,
                 "fec": self.fec,
                 "scan": self.scan,
@@ -408,44 +526,115 @@ class DashboardEngine:
         self,
         *,
         profile: str | None = None,
+        band: str | None = None,
+        f0: float | None = None,
+        f1: float | None = None,
         mode: str | None = None,
         bit_ms: int | None = None,
         fec: bool | None = None,
         scan: str | None = None,
         confidence: float | None = None,
     ) -> dict[str, Any]:
-        """Update DSP preset/mode parameters cleanly and rebuild active demodulators."""
+        """Update DSP preset/band parameters cleanly and rebuild active demodulators."""
         with self._lock:
+            new_profile = self.profile
+            new_bit_ms = self.bit_ms
+            new_fec = self.fec
             if profile is not None and profile != "" and profile != "custom":
                 if profile not in PROFILE_PRESETS:
                     raise ValueError(f"Unknown profile {profile!r}")
                 preset = PROFILE_PRESETS[profile]
-                self.profile = profile
-                self.bit_ms = preset.bit_ms
-                self.fec = preset.fec
+                new_profile = profile
+                new_bit_ms = preset.bit_ms
+                new_fec = preset.fec
             elif profile in ("", "custom"):
-                self.profile = ""
+                new_profile = ""
 
-            if mode is not None:
-                _select_modes(mode)
-                self.mode = mode
             if bit_ms is not None:
                 if not 20 <= bit_ms <= 500:
                     raise ValueError(f"bit_ms must be 20..500 (got {bit_ms})")
-                self.bit_ms = bit_ms
-                self.profile = ""
+                new_bit_ms = bit_ms
+                new_profile = ""
             if fec is not None:
-                self.fec = bool(fec)
+                new_fec = bool(fec)
                 if profile is None:
-                    self.profile = ""
+                    new_profile = ""
+
+            if band is not None and mode is not None:
+                raise ValueError("Pass either band or mode, not both")
+
+            new_band = self.band
+            new_mode = self.mode
+            new_f0 = self.f0
+            new_f1 = self.f1
+
+            if f0 is not None or f1 is not None:
+                if band is not None and band != "custom":
+                    raise ValueError("Cannot combine preset band with custom f0/f1")
+                if mode is not None:
+                    raise ValueError("Cannot combine mode with custom f0/f1")
+                resolved = resolve_band(
+                    None, f0=f0, f1=f1, sample_rate=self.sample_rate, bit_ms=new_bit_ms, emit_warnings=False
+                )
+                new_band = "custom"
+                new_mode = "custom"
+                new_f0 = resolved.f0
+                new_f1 = resolved.f1
+            elif band is not None:
+                norm_b = band.strip().lower()
+                if norm_b == "custom":
+                    raise ValueError("Custom band requires both f0 and f1")
+                if norm_b == "auto":
+                    resolve_rx_bands("auto", sample_rate=self.sample_rate, bit_ms=new_bit_ms, emit_warnings=False)
+                    new_band = "auto"
+                    new_mode = "auto"
+                else:
+                    b_obj = resolve_band(norm_b, sample_rate=self.sample_rate, bit_ms=new_bit_ms, emit_warnings=False)
+                    new_band = b_obj.name
+                    new_mode = "high" if (norm_b == "high") else b_obj.name
+                new_f0 = None
+                new_f1 = None
+            elif mode is not None:
+                _select_modes(mode, sample_rate=self.sample_rate, bit_ms=new_bit_ms)
+                new_mode = mode
+                if mode == "high":
+                    new_band = "ultrasonic"
+                elif mode == "auto":
+                    new_band = "auto"
+                else:
+                    new_band = mode
+                new_f0 = None
+                new_f1 = None
+            else:
+                # Re-validate currently selected band/tones against potentially stricter new_bit_ms
+                if new_band == "custom":
+                    resolve_band(
+                        None, f0=new_f0, f1=new_f1, sample_rate=self.sample_rate, bit_ms=new_bit_ms, emit_warnings=False
+                    )
+                else:
+                    resolve_rx_bands(
+                        new_band, sample_rate=self.sample_rate, bit_ms=new_bit_ms, emit_warnings=False
+                    )
+
+            new_scan = self.scan
             if scan is not None:
                 _select_scan_bands(scan)
-                self.scan = scan
+                new_scan = scan
+            new_conf = self.confidence
             if confidence is not None:
                 if not 0.2 <= confidence <= 0.99:
                     raise ValueError(f"confidence must be 0.20..0.99 (got {confidence})")
-                self.confidence = float(confidence)
+                new_conf = float(confidence)
 
+            self.profile = new_profile
+            self.bit_ms = new_bit_ms
+            self.fec = new_fec
+            self.band = new_band
+            self.mode = new_mode
+            self.f0 = new_f0
+            self.f1 = new_f1
+            self.scan = new_scan
+            self.confidence = new_conf
             self.status = "LISTENING"
             self.active_mode = ""
             self.partial_text = ""
@@ -621,7 +810,10 @@ class DashboardEngine:
         self,
         text: str,
         *,
-        mode: str = "audible",
+        band: str | None = None,
+        f0: float | None = None,
+        f1: float | None = None,
+        mode: str | None = None,
         fec: bool | None = None,
         loopback_only: bool = False,
         volume: float = 0.85,
@@ -634,21 +826,39 @@ class DashboardEngine:
         raw = cleaned.encode("utf-8")
         if len(raw) > MAX_TX_PAYLOAD_BYTES:
             raise ValueError(f"Payload exceeds {MAX_TX_PAYLOAD_BYTES} UTF-8 byte safety limit ({len(raw)} bytes)")
-        if mode not in MODE_PRESETS:
-            raise ValueError(f"TX mode must be 'audible' or 'high' (got {mode!r})")
         if not 0.01 <= volume <= 1.0:
             raise ValueError(f"Volume must be 0.01..1.0 (got {volume})")
+        if band is not None and mode is not None:
+            raise ValueError("Pass either band or mode, not both")
 
         with self._lock:
             use_fec = self.fec if fec is None else bool(fec)
             bit_ms = self.bit_ms
             sample_rate = self.sample_rate
             auth_key = self.auth_key
+
+            if f0 is not None or f1 is not None:
+                if band is not None and band != "custom":
+                    raise ValueError("Cannot combine preset band with custom f0/f1")
+                if mode is not None:
+                    raise ValueError("Cannot combine mode with custom f0/f1")
+                tx_band = resolve_band(
+                    None, f0=f0, f1=f1, sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False
+                )
+            elif band is not None:
+                if band == "custom":
+                    raise ValueError("Custom band requires both f0 and f1")
+                tx_band = resolve_band(band, sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
+            elif mode is not None:
+                tx_band = resolve_band(mode, sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
+            else:
+                tx_band = resolve_band("audible", sample_rate=sample_rate, bit_ms=bit_ms, emit_warnings=False)
+
+            tx_preset = tx_band.to_frequency_mode(legacy_high_name=(mode == "high"))
             start_counter = self.auth_counter
             specs = encode_message_frames(raw, fec=use_fec, key=auth_key, start_counter=start_counter)
             if auth_key is not None:
                 self.auth_counter += len(specs)
-            preset = MODE_PRESETS[mode]
             est_sec = estimate_airtime_sec(
                 len(raw),
                 sample_rate=sample_rate,
@@ -656,11 +866,16 @@ class DashboardEngine:
                 fec=use_fec,
                 frame_bits_len=sum(len(s.bits) for s in specs),
             )
+            banner = f"TX ACTIVE ({tx_band.name}, {tx_band.f0:.0f} / {tx_band.f1:.0f} Hz)"
+            self.tx_active = True
+            self.tx_banner = banner
+            start_tick = self.telemetry_tick([], [])
+        self._broadcast(start_tick)
 
         pcm_parts = [
             synthesize_fsk_samples(
                 raw,
-                preset,
+                tx_preset,
                 sample_rate=sample_rate,
                 bit_ms=bit_ms,
                 volume=volume,
@@ -672,49 +887,60 @@ class DashboardEngine:
         signal = np.concatenate(pcm_parts) if len(pcm_parts) > 1 else pcm_parts[0]
 
         extra: dict[str, Any]
-        if loopback_only:
-            rng = np.random.default_rng(42)
-            noisy = 0.72 * signal + 0.008 * rng.standard_normal(signal.size)
-            res = self.process_pcm(noisy, broadcast=True, flush_after=True)
-            extra = {
-                "decoded_count": len(res["messages"]),
-                "alert_count": len(res["alerts"]),
-            }
-            label = "loopback"
-            direction = "TX-LOOP"
-        else:
-            backend = resolve_playback_backend(playback_backend)
-            with tempfile.TemporaryDirectory(prefix="sonicshield-webtx-") as tmp:
-                wav_path = Path(tmp) / "tx_frame.wav"
-                write_wav(wav_path, signal, sample_rate)
-                backend.play_wav(wav_path, sample_rate=sample_rate)
-            extra = {"backend": backend.display_label}
-            label = f"via {backend.display_label}"
-            direction = "TX"
-
-        with self._lock:
-            self._record_message(
-                {
-                    "ts_hms": _now_hms(),
-                    "direction": direction,
-                    "mode": mode,
-                    "integrity": "SENT",
-                    "crc_bits": 16 if (use_fec or auth_key) else 8,
-                    "crc_hex": "--",
-                    "fec_corrected": 0,
-                    "frame_version": specs[0].frame_version,
-                    "auth_status": "SIGNED" if auth_key else "",
-                    "snr": 0.0,
-                    "bytes": len(raw),
-                    "text": printable_text(cleaned),
-                    "badge": f"{len(specs)} frame(s) ~{est_sec:.1f}s ({label})",
+        try:
+            if loopback_only:
+                rng = np.random.default_rng(42)
+                noisy = 0.72 * signal + 0.008 * rng.standard_normal(signal.size)
+                res = self.process_pcm(noisy, broadcast=True, flush_after=True)
+                extra = {
+                    "decoded_count": len(res["messages"]),
+                    "alert_count": len(res["alerts"]),
                 }
-            )
-            snap = self.snapshot()
-        self._broadcast(snap)
+                label = "loopback"
+                direction = "TX-LOOP"
+            else:
+                backend = resolve_playback_backend(playback_backend)
+                with tempfile.TemporaryDirectory(prefix="sonicshield-webtx-") as tmp:
+                    wav_path = Path(tmp) / "tx_frame.wav"
+                    write_wav(wav_path, signal, sample_rate)
+                    backend.play_wav(wav_path, sample_rate=sample_rate)
+                extra = {"backend": backend.display_label}
+                label = f"via {backend.display_label}"
+                direction = "TX"
+
+            with self._lock:
+                self._record_message(
+                    {
+                        "ts_hms": _now_hms(),
+                        "direction": direction,
+                        "mode": tx_band.name,
+                        "integrity": "SENT",
+                        "crc_bits": 16 if (use_fec or auth_key) else 8,
+                        "crc_hex": "--",
+                        "fec_corrected": 0,
+                        "frame_version": specs[0].frame_version,
+                        "auth_status": "SIGNED" if auth_key else "",
+                        "snr": 0.0,
+                        "bytes": len(raw),
+                        "text": printable_text(cleaned),
+                        "badge": f"{len(specs)} frame(s) ~{est_sec:.1f}s ({label})",
+                    }
+                )
+        finally:
+            with self._lock:
+                self.tx_active = False
+                self.tx_banner = ""
+                snap = self.snapshot()
+            self._broadcast(snap)
+
         return {
             "ok": True,
-            "mode": mode,
+            "band": tx_band.name,
+            "f0_hz": tx_band.f0,
+            "f1_hz": tx_band.f1,
+            "audible": tx_band.audible,
+            "mode": mode or tx_band.name,
+            "tx_banner": banner,
             "loopback_only": loopback_only,
             "frames": len(specs),
             "estimated_sec": round(est_sec, 2),
@@ -724,23 +950,40 @@ class DashboardEngine:
     def run_link_check(
         self,
         *,
-        mode: str = "both",
+        mode: str | None = None,
+        band: str | None = None,
+        f0: float | None = None,
+        f1: float | None = None,
         loopback: bool = True,
     ) -> dict[str, Any]:
         """Run deterministic calibration check (loopback simulation or current capture metrics)."""
-        if mode not in ("both", "audible", "high"):
-            raise ValueError(f"check mode must be 'both', 'audible', or 'high' (got {mode!r})")
+        if band is not None and mode is not None:
+            raise ValueError("Pass either band or mode, not both")
 
         with self._lock:
             sr = self.sample_rate
             bit_ms = self.bit_ms
             snr_thresh = self.snr
 
-        modes_to_test = (
-            [MODE_PRESETS["high"], MODE_PRESETS["audible"]]
-            if mode == "both"
-            else [MODE_PRESETS[mode]]
-        )
+        if f0 is not None or f1 is not None:
+            if band is not None and band != "custom":
+                raise ValueError("Cannot combine preset band with custom f0/f1")
+            bands_sel = resolve_rx_bands(None, f0=f0, f1=f1, sample_rate=sr, bit_ms=bit_ms, emit_warnings=False)
+            modes_to_test = [b.to_frequency_mode() for b in bands_sel]
+        elif band is not None:
+            if band == "custom":
+                raise ValueError("Custom band requires both f0 and f1")
+            bands_sel = resolve_rx_bands(band, sample_rate=sr, bit_ms=bit_ms, emit_warnings=False)
+            modes_to_test = [b.to_frequency_mode() for b in bands_sel]
+        else:
+            sel_mode = mode if mode is not None else "both"
+            if sel_mode not in ("both", "audible", "mid", "high"):
+                raise ValueError(f"check mode must be 'both', 'audible', 'mid', or 'high' (got {sel_mode!r})")
+            modes_to_test = (
+                [MODE_PRESETS["high"], MODE_PRESETS["audible"]]
+                if sel_mode == "both"
+                else [MODE_PRESETS[sel_mode]]
+            )
 
         if loopback:
             demod = StreamDemodulator(modes_to_test, sample_rate=sr, bit_ms=bit_ms, snr_threshold=snr_thresh, exclusive_lock=False)
@@ -783,7 +1026,8 @@ class DashboardEngine:
             )
 
         if best_score >= 6.0:
-            recommendation = f"Use mode '{best_name}'. Both tones arrive with strong SNR."
+            rec_flag = f"--band {best_name}" if best_name != "high" else "--band ultrasonic"
+            recommendation = f"Use {rec_flag}. Both tones arrive with strong SNR."
         elif best_score >= 3.0:
             recommendation = (
                 f"Band '{best_name}' is marginal; select Robust profile (100 ms + FEC) or raise speaker volume."

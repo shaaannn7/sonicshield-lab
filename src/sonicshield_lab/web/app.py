@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from sonicshield_lab import __version__
 from sonicshield_lab.audio.backends import AudioBackendError, AudioBackendUnavailable, list_audio_devices
+from sonicshield_lab.core.bands import resolve_band, resolve_rx_bands
 from sonicshield_lab.web.service import (
     MAX_WAV_UPLOAD_BYTES,
     DashboardEngine,
@@ -44,28 +45,112 @@ def create_app(engine: DashboardEngine | None = None) -> Any:
     require_web_deps()
     from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
     from fastapi.responses import HTMLResponse, Response
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, model_validator
 
     dash = engine if engine is not None else DashboardEngine()
 
+    def _validate_band_inputs(
+        *,
+        band: str | None,
+        mode: str | None,
+        f0: float | None,
+        f1: float | None,
+        allow_auto: bool,
+        bit_ms: int | None = None,
+    ) -> None:
+        if band is not None and mode is not None:
+            raise ValueError("Pass either band or mode, not both")
+        if (band is not None and band != "custom" or mode is not None) and (f0 is not None or f1 is not None):
+            raise ValueError("Cannot combine preset band/mode with custom f0/f1 frequencies")
+        if band == "custom" and (f0 is None or f1 is None):
+            raise ValueError("Custom band requires both f0 and f1")
+        if (f0 is not None) ^ (f1 is not None):
+            raise ValueError("Provide both f0 and f1 together")
+        sr = int(dash.sample_rate)
+        bms = int(bit_ms if bit_ms is not None else dash.bit_ms)
+        if f0 is not None and f1 is not None:
+            resolve_band(None, f0=f0, f1=f1, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+        elif band is not None and band != "custom":
+            if allow_auto:
+                resolve_rx_bands(band, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+            else:
+                resolve_band(band, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+        elif mode is not None and mode != "both":
+            if allow_auto:
+                resolve_rx_bands(mode, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+            else:
+                resolve_band(mode, sample_rate=sr, bit_ms=bms, emit_warnings=False)
+
     class ProfileUpdateRequest(BaseModel):
         profile: Literal["fast", "standard", "robust", "custom", ""] | None = None
-        mode: Literal["auto", "audible", "high"] | None = None
+        band: Literal["audible", "normal", "mid", "ultrasonic", "high", "auto", "custom"] | None = None
+        mode: Literal["auto", "audible", "mid", "high"] | None = None
+        f0: float | None = None
+        f1: float | None = None
         bit_ms: int | None = Field(default=None, ge=20, le=500)
         fec: bool | None = None
-        scan: Literal["all", "audible", "ultrasonic"] | None = None
+        scan: Literal["all", "audible", "mid", "ultrasonic"] | None = None
         confidence: float | None = Field(default=None, ge=0.2, le=0.99)
+
+        @model_validator(mode="after")
+        def check_band_combination(self) -> Any:
+            target_bms = self.bit_ms
+            if self.profile == "fast" and target_bms is None:
+                target_bms = 30
+            elif self.profile == "standard" and target_bms is None:
+                target_bms = 50
+            elif self.profile == "robust" and target_bms is None:
+                target_bms = 100
+            _validate_band_inputs(
+                band=self.band,
+                mode=self.mode,
+                f0=self.f0,
+                f1=self.f1,
+                allow_auto=True,
+                bit_ms=target_bms,
+            )
+            return self
 
     class TxRequest(BaseModel):
         text: str = Field(..., min_length=1, max_length=512)
-        mode: Literal["audible", "high"] = "audible"
+        band: Literal["audible", "normal", "mid", "ultrasonic", "high", "custom"] | None = None
+        mode: Literal["audible", "mid", "high"] | None = None
+        f0: float | None = None
+        f1: float | None = None
         fec: bool | None = None
         loopback_only: bool = False
         volume: float = Field(default=0.85, ge=0.01, le=1.0)
 
+        @model_validator(mode="after")
+        def check_tx_payload_and_band(self) -> Any:
+            if not self.text.strip():
+                raise ValueError("Payload text must not be empty")
+            _validate_band_inputs(
+                band=self.band,
+                mode=self.mode,
+                f0=self.f0,
+                f1=self.f1,
+                allow_auto=False,
+            )
+            return self
+
     class CheckRequest(BaseModel):
-        mode: Literal["both", "audible", "high"] = "both"
+        band: Literal["audible", "normal", "mid", "ultrasonic", "high", "auto", "custom"] | None = None
+        mode: Literal["both", "audible", "mid", "high"] | None = None
+        f0: float | None = None
+        f1: float | None = None
         loopback: bool = True
+
+        @model_validator(mode="after")
+        def check_band_combination(self) -> Any:
+            _validate_band_inputs(
+                band=self.band,
+                mode=self.mode,
+                f0=self.f0,
+                f1=self.f1,
+                allow_auto=True,
+            )
+            return self
 
     class DemoRequest(BaseModel):
         sample: Literal["audible_demo", "high_fec_demo", "attack_sim"]
@@ -161,6 +246,9 @@ def create_app(engine: DashboardEngine | None = None) -> Any:
         try:
             return dash.update_profile(
                 profile=body.profile,
+                band=body.band,
+                f0=body.f0,
+                f1=body.f1,
                 mode=body.mode,
                 bit_ms=body.bit_ms,
                 fec=body.fec,
@@ -168,7 +256,7 @@ def create_app(engine: DashboardEngine | None = None) -> Any:
                 confidence=body.confidence,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/tx")
     async def api_tx(body: TxRequest) -> dict[str, Any]:
@@ -176,22 +264,32 @@ def create_app(engine: DashboardEngine | None = None) -> Any:
             return await asyncio.to_thread(
                 dash.transmit_text,
                 body.text,
+                band=body.band,
+                f0=body.f0,
+                f1=body.f1,
                 mode=body.mode,
                 fec=body.fec,
                 loopback_only=body.loopback_only,
                 volume=body.volume,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (AudioBackendUnavailable, AudioBackendError) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.post("/api/check")
     async def api_check(body: CheckRequest) -> dict[str, Any]:
         try:
-            return await asyncio.to_thread(dash.run_link_check, mode=body.mode, loopback=body.loopback)
+            return await asyncio.to_thread(
+                dash.run_link_check,
+                band=body.band,
+                f0=body.f0,
+                f1=body.f1,
+                mode=body.mode,
+                loopback=body.loopback,
+            )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/demo")
     async def api_demo(body: DemoRequest) -> dict[str, Any]:

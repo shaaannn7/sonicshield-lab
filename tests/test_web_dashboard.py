@@ -179,6 +179,117 @@ def test_api_profile_tx_demo_check_wav_and_ws() -> None:
     assert cleared.json()["alerts"] == []
 
 
+def test_api_band_selection_and_422_validation() -> None:
+    """Verify valid 200 band workflows and malformed/invalid 422 rejections."""
+    engine = DashboardEngine()
+    app = create_app(engine)
+    client = TestClient(app)
+
+    init = client.get("/api/state").json()
+    assert init["band"] == "auto"
+    assert len(init["active_markers"]) == 3
+    assert "mid" in init["band_presets"]
+    assert init["tx_active"] is False
+
+    # Valid profile/band switches including aliases and custom
+    for payload, exp_band, exp_f0, exp_f1 in [
+        ({"band": "audible"}, "audible", 1800.0, 2600.0),
+        ({"band": "normal"}, "audible", 1800.0, 2600.0),
+        ({"band": "mid"}, "mid", 7200.0, 8100.0),
+        ({"band": "ultrasonic"}, "ultrasonic", 16200.0, 17200.0),
+        ({"band": "high"}, "ultrasonic", 16200.0, 17200.0),
+        ({"band": "custom", "f0": 4200.0, "f1": 5100.0}, "custom", 4200.0, 5100.0),
+    ]:
+        res = client.post("/api/profile", json=payload)
+        assert res.status_code == 200, (payload, res.text)
+        body = res.json()
+        assert body["band"] == exp_band
+        assert len(body["active_markers"]) == 1
+        assert body["active_markers"][0]["f0_hz"] == pytest.approx(exp_f0)
+        assert body["active_markers"][0]["f1_hz"] == pytest.approx(exp_f1)
+        if exp_band == "custom":
+            assert body["f0_hz"] == pytest.approx(exp_f0)
+            assert body["f1_hz"] == pytest.approx(exp_f1)
+        else:
+            assert body["f0_hz"] is None
+            assert body["f1_hz"] is None
+
+    # Switch back to auto -> 3 markers and round-trip presets + custom
+    assert client.post("/api/profile", json={"band": "auto"}).status_code == 200
+    for band_arg in ("audible", "normal", "mid", "ultrasonic", "high"):
+        tx_res = client.post(
+            "/api/tx",
+            json={"text": f"BAND_{band_arg.upper()}", "band": band_arg, "loopback_only": True},
+        )
+        assert tx_res.status_code == 200, (band_arg, tx_res.text)
+        assert tx_res.json()["decoded_count"] >= 1
+        assert "TX ACTIVE" in tx_res.json()["tx_banner"]
+
+    # Custom RX + Custom TX round-trip via API
+    assert client.post("/api/profile", json={"band": "custom", "f0": 4300.0, "f1": 5200.0}).status_code == 200
+    tx_custom = client.post(
+        "/api/tx",
+        json={"text": "CUSTOM_API_OK", "band": "custom", "f0": 4300.0, "f1": 5200.0, "loopback_only": True},
+    )
+    assert tx_custom.status_code == 200, tx_custom.text
+    assert tx_custom.json()["decoded_count"] >= 1
+    assert tx_custom.json()["f0_hz"] == pytest.approx(4300.0)
+    assert tx_custom.json()["f1_hz"] == pytest.approx(5200.0)
+
+    # Link check per band & custom
+    for chk_payload in (
+        {"band": "auto", "loopback": True},
+        {"band": "mid", "loopback": True},
+        {"band": "ultrasonic", "loopback": True},
+        {"band": "custom", "f0": 4300.0, "f1": 5200.0, "loopback": True},
+    ):
+        chk = client.post("/api/check", json=chk_payload)
+        assert chk.status_code == 200, (chk_payload, chk.text)
+        assert all("GOOD" in row["verdict"] for row in chk.json()["bands"])
+
+    # Validation & fuzz rejections (strictly HTTP 422, never 500)
+    bad_profile_payloads: list[dict[str, object]] = [
+        {"band": "bogus"},
+        {"band": "audible", "mode": "mid"},
+        {"band": "audible", "f0": 4200, "f1": 5100},
+        {"band": "custom"},
+        {"band": "custom", "f0": 4200},
+        {"f0": 300, "f1": 1200},
+        {"f0": 21800, "f1": 22400},
+        {"f0": 5000, "f1": 5050},
+        {"f0": 4000, "f1": 4000},
+        {"f0": "nan", "f1": 5000},
+        {"band": "custom", "f0": -1000, "f1": 2000},
+    ]
+    for bad in bad_profile_payloads:
+        r = client.post("/api/profile", json=bad)
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+
+    bad_tx_payloads: list[dict[str, object]] = [
+        {"text": "HI", "band": "auto", "loopback_only": True},
+        {"text": "HI", "band": "bogus", "loopback_only": True},
+        {"text": "HI", "band": "custom", "loopback_only": True},
+        {"text": "HI", "band": "custom", "f0": 4200, "loopback_only": True},
+        {"text": "HI", "band": "audible", "f0": 4200, "f1": 5100, "loopback_only": True},
+        {"text": "HI", "f0": 400, "f1": 1500, "loopback_only": True},
+        {"text": "HI", "f0": 22000, "f1": 23000, "loopback_only": True},
+        {"text": "HI", "f0": 8000, "f1": 8050, "loopback_only": True},
+        {"text": "HI", "f0": 6000, "f1": 6000, "loopback_only": True},
+        {"text": "   ", "band": "audible", "loopback_only": True},
+    ]
+    for bad in bad_tx_payloads:
+        r = client.post("/api/tx", json=bad)
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+
+    for bad_chk in [
+        {"band": "custom", "loopback": True},
+        {"band": "mid", "f0": 4200, "f1": 5100, "loopback": True},
+        {"f0": 100, "f1": 900, "loopback": True},
+    ]:
+        r = client.post("/api/check", json=bad_chk)
+        assert r.status_code == 422, (bad_chk, r.status_code, r.text)
+
+
 def test_cli_web_help_runs() -> None:
     with pytest.raises(SystemExit) as exc_info:
         cli_main(["web", "--help"])
@@ -205,7 +316,7 @@ def test_browser_e2e_dashboard_flow() -> None:
     from selenium.webdriver.chrome.service import Service
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as EC
-    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support.ui import Select, WebDriverWait
 
     port = _free_loopback_port()
     engine = DashboardEngine(host="127.0.0.1")
@@ -267,11 +378,68 @@ def test_browser_e2e_dashboard_flow() -> None:
                 EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='history-list']"), "OK+FEC")
             )
 
-            # Explicit manual TX loopback
+            # Switch RX band -> mid -> custom (invalid inline error -> valid custom)
+            rx_band_sel = Select(driver.find_element(By.CSS_SELECTOR, "[data-testid='mode-select']"))
+            rx_band_sel.select_by_value("mid")
+            wait.until(
+                EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='band-meta']"), "MID (7200/8100 Hz)")
+            )
+            wait.until(
+                EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='marker-legend']"), "7.2k / 8.1k")
+            )
+
+            rx_band_sel.select_by_value("custom")
+            rx_f0 = driver.find_element(By.CSS_SELECTOR, "[data-testid='rx-custom-f0']")
+            rx_f1 = driver.find_element(By.CSS_SELECTOR, "[data-testid='rx-custom-f1']")
+            rx_f0.clear()
+            rx_f0.send_keys("4200")
+            rx_f1.clear()
+            rx_f1.send_keys("4250")
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='rx-band-error']")))
+            assert not driver.find_element(By.CSS_SELECTOR, "[data-testid='rx-band-apply']").is_enabled()
+
+            rx_f1.clear()
+            rx_f1.send_keys("5100")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='rx-band-apply']")))
+            driver.find_element(By.CSS_SELECTOR, "[data-testid='rx-band-apply']").click()
+            wait.until(
+                EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='band-meta']"), "CUSTOM (4200/5100 Hz)")
+            )
+
+            # Select ultrasonic TX -> verify notice, then send custom 4200/5100 TX and observe TX ACTIVE banner
+            tx_band_sel = Select(driver.find_element(By.CSS_SELECTOR, "[data-testid='tx-band-select']"))
+            tx_band_sel.select_by_value("ultrasonic")
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-testid='ultrasonic-notice']")))
+
+            tx_band_sel.select_by_value("custom")
+            tx_f0 = driver.find_element(By.CSS_SELECTOR, "[data-testid='tx-custom-f0']")
+            tx_f1 = driver.find_element(By.CSS_SELECTOR, "[data-testid='tx-custom-f1']")
+            tx_f0.clear()
+            tx_f0.send_keys("4200")
+            tx_f1.clear()
+            tx_f1.send_keys("5100")
+
             tx_input = driver.find_element(By.CSS_SELECTOR, "[data-testid='tx-input']")
             tx_input.clear()
             tx_input.send_keys("CLASSROOM_OK")
-            driver.find_element(By.CSS_SELECTOR, "[data-testid='tx-submit-btn']").click()
+
+            orig_process_pcm = engine.process_pcm
+
+            def delayed_process_pcm(*args: object, **kwargs: object) -> dict[str, object]:
+                time.sleep(0.45)
+                return orig_process_pcm(*args, **kwargs)  # type: ignore[arg-type]
+
+            engine.process_pcm = delayed_process_pcm  # type: ignore[method-assign]
+            try:
+                driver.find_element(By.CSS_SELECTOR, "[data-testid='tx-submit-btn']").click()
+                wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.CSS_SELECTOR, "[data-testid='tx-active-banner']"), "TX ACTIVE (custom, 4200 / 5100 Hz)"
+                    )
+                )
+            finally:
+                engine.process_pcm = orig_process_pcm  # type: ignore[method-assign]
+
             wait.until(
                 EC.text_to_be_present_in_element(
                     (By.CSS_SELECTOR, "[data-testid='history-list']"), "CLASSROOM_OK"

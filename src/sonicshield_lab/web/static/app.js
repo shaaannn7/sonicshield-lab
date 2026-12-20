@@ -7,12 +7,158 @@
 
   const MAX_WATERFALL_ROWS = 90;
   const MAX_HZ = 22500;
-  const MARKERS = [
+  const DEFAULT_BOUNDS = {
+    min_hz: 500,
+    max_hz: 22500,
+    nyquist_limit_hz: 21600,
+    min_sep_hz: 180,
+    warn_rolloff_hz: 18000,
+    audible_max_hz: 14000,
+  };
+  const PRESET_MARKER_COLORS = {
+    audible: "#29d9f5",
+    mid: "#ffb300",
+    ultrasonic: "#00e676",
+    high: "#00e676",
+    custom: "#ff79c6",
+  };
+  const FALLBACK_MARKERS = [
     { hz: 1800, label: "1.8k", color: "#29d9f5" },
     { hz: 2600, label: "2.6k", color: "#29d9f5" },
+    { hz: 7200, label: "7.2k", color: "#ffb300" },
+    { hz: 8100, label: "8.1k", color: "#ffb300" },
     { hz: 16200, label: "16.2k", color: "#00e676" },
     { hz: 17200, label: "17.2k", color: "#00e676" },
   ];
+
+  function formatFreqShort(hz) {
+    if (!Number.isFinite(hz)) return "?";
+    if (hz >= 1000) {
+      const k = hz / 1000;
+      return `${Number.isInteger(k) ? k : Number(k.toFixed(1))}k`;
+    }
+    return `${Math.round(hz)}`;
+  }
+
+  function validateCustomBandClient(f0Raw, f1Raw, bounds) {
+    const b = bounds || DEFAULT_BOUNDS;
+    const f0Str = String(f0Raw ?? "").trim();
+    const f1Str = String(f1Raw ?? "").trim();
+    if (!f0Str || !f1Str) {
+      return { valid: false, error: "Enter both f0 and f1 in Hz.", warning: "", f0: null, f1: null };
+    }
+    const f0 = Number(f0Str);
+    const f1 = Number(f1Str);
+    if (!Number.isFinite(f0) || !Number.isFinite(f1)) {
+      return { valid: false, error: "f0 and f1 must be finite numbers.", warning: "", f0: null, f1: null };
+    }
+    if (f0 <= 0 || f1 <= 0) {
+      return { valid: false, error: "Frequencies must be positive.", warning: "", f0: null, f1: null };
+    }
+    if (f0 === f1) {
+      return { valid: false, error: "f0 and f1 must be distinct.", warning: "", f0: null, f1: null };
+    }
+    if (f0 < b.min_hz || f1 < b.min_hz || f0 > b.max_hz || f1 > b.max_hz) {
+      return {
+        valid: false,
+        error: `Tones must be within ${b.min_hz} - ${b.max_hz} Hz.`,
+        warning: "",
+        f0: null,
+        f1: null,
+      };
+    }
+    if (f0 >= b.nyquist_limit_hz || f1 >= b.nyquist_limit_hz) {
+      return {
+        valid: false,
+        error: `Tones must be below ${b.nyquist_limit_hz} Hz (0.45 x sample rate).`,
+        warning: "",
+        f0: null,
+        f1: null,
+      };
+    }
+    const sep = Math.abs(f1 - f0);
+    if (sep < b.min_sep_hz) {
+      return {
+        valid: false,
+        error: `Tone separation (${Math.round(sep)} Hz) must be >= ${b.min_sep_hz} Hz for this profile.`,
+        warning: "",
+        f0: null,
+        f1: null,
+      };
+    }
+    const warnings = [];
+    if (Math.max(f0, f1) > (b.warn_rolloff_hz || 18000)) {
+      warnings.push("Above 18 kHz: many laptop microphones roll off strongly.");
+    }
+    if (Math.max(f0, f1) >= (b.audible_max_hz || 14000)) {
+      warnings.push("Near-inaudible ultrasonic range selected; on-screen TX banner stays visible.");
+    }
+    return { valid: true, error: "", warning: warnings.join(" "), f0, f1 };
+  }
+
+  function buildCanvasMarkers(state, preview) {
+    const markers = [];
+    const list = state && Array.isArray(state.active_markers) && state.active_markers.length > 0
+      ? state.active_markers
+      : null;
+    if (list) {
+      for (const item of list) {
+        const key = String(item.name || "custom").toLowerCase();
+        const color = PRESET_MARKER_COLORS[key] || "#ff79c6";
+        markers.push({ hz: item.f0_hz, label: formatFreqShort(item.f0_hz), color });
+        markers.push({ hz: item.f1_hz, label: formatFreqShort(item.f1_hz), color });
+      }
+    } else {
+      markers.push(...FALLBACK_MARKERS);
+    }
+    if (preview && Number.isFinite(preview.f0) && Number.isFinite(preview.f1)) {
+      const samePair =
+        list &&
+        list.some(
+          (item) => Math.abs(item.f0_hz - preview.f0) < 1 && Math.abs(item.f1_hz - preview.f1) < 1
+        );
+      if (!samePair) {
+        markers.push({ hz: preview.f0, label: `${formatFreqShort(preview.f0)}*`, color: "#ff79c6" });
+        markers.push({ hz: preview.f1, label: `${formatFreqShort(preview.f1)}*`, color: "#ff79c6" });
+      }
+    }
+    return markers;
+  }
+
+  function describeBandTones(state) {
+    if (!state) return "";
+    const markers = Array.isArray(state.active_markers) ? state.active_markers : [];
+    if (state.band === "auto" || markers.length > 1) {
+      return markers.map((m) => `${String(m.name).toUpperCase()} ${Math.round(m.f0_hz)}/${Math.round(m.f1_hz)}`).join(" · ");
+    }
+    if (markers.length === 1) {
+      const m = markers[0];
+      return `${Math.round(m.f0_hz)}/${Math.round(m.f1_hz)} Hz`;
+    }
+    return "";
+  }
+
+  function resolveSelectedBandPair(bandKey, customF0, customF1, presets) {
+    if (bandKey === "custom") {
+      return { f0: Number(customF0), f1: Number(customF1) };
+    }
+    const p = presets && presets[bandKey];
+    if (p) return { f0: p.f0_hz, f1: p.f1_hz };
+    if (bandKey === "mid") return { f0: 7200, f1: 8100 };
+    if (bandKey === "ultrasonic" || bandKey === "high") return { f0: 16200, f1: 17200 };
+    return { f0: 1800, f1: 2600 };
+  }
+
+  function extractErrorDetail(data, status) {
+    if (!data || data.detail == null) return `HTTP ${status}`;
+    if (typeof data.detail === "string") return data.detail;
+    if (Array.isArray(data.detail)) {
+      return data.detail
+        .map((item) => (item && item.msg ? String(item.msg).replace(/^Value error,\s*/i, "") : JSON.stringify(item)))
+        .join("; ");
+    }
+    return String(data.detail);
+  }
 
   async function postJson(url, body) {
     const res = await fetch(url, {
@@ -22,7 +168,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || `HTTP ${res.status}`);
+      throw new Error(extractErrorDetail(data, res.status));
     }
     return data;
   }
@@ -46,8 +192,10 @@
     return `rgb(255, ${Math.round(183 + 72 * k)}, ${Math.round(240 * k)})`;
   }
 
-  function drawSpectrum(canvas, bins) {
-    if (!canvas || !bins || bins.length === 0) return;
+  function drawSpectrum(canvas, bins, markers) {
+    if (!canvas) return;
+    const data = bins && bins.length > 0 ? bins : Array(64).fill(-95);
+    const activeMarkers = Array.isArray(markers) && markers.length > 0 ? markers : FALLBACK_MARKERS;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const height = canvas.height;
@@ -65,9 +213,9 @@
       ctx.stroke();
     }
 
-    const barW = w / bins.length;
-    for (let i = 0; i < bins.length; i += 1) {
-      const norm = Math.max(0.02, Math.min(1, (bins[i] + 95) / 95));
+    const barW = w / data.length;
+    for (let i = 0; i < data.length; i += 1) {
+      const norm = Math.max(0.02, Math.min(1, (data[i] + 95) / 95));
       const bh = Math.round(norm * (height - 20));
       const x = i * barW;
       const y = height - 16 - bh;
@@ -75,20 +223,20 @@
       ctx.fillRect(x + 1, y, Math.max(1, barW - 2), bh);
     }
 
-    // Carrier frequency markers (staggered vertically so adjacent 1.8k/2.6k & 16.2k/17.2k labels never collide)
+    // Active carrier frequency markers
     ctx.font = "11px monospace";
-    MARKERS.forEach((m, idx) => {
+    activeMarkers.forEach((m, idx) => {
       const mx = Math.round((m.hz / MAX_HZ) * w) + 0.5;
-      ctx.strokeStyle = m.color;
+      ctx.strokeStyle = m.color || "#29d9f5";
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(mx, 0);
       ctx.lineTo(mx, height - 16);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = m.color;
+      ctx.fillStyle = m.color || "#29d9f5";
       const labelY = idx % 2 === 0 ? 12 : 25;
-      ctx.fillText(m.label, Math.min(w - 42, mx + 4), labelY);
+      ctx.fillText(m.label, Math.min(w - 48, mx + 4), labelY);
     });
 
     ctx.fillStyle = "#7e9a8d";
@@ -97,29 +245,31 @@
     ctx.fillText("22.5 kHz", w - 58, height - 4);
   }
 
-  function drawWaterfall(canvas, historyRows) {
+  function drawWaterfall(canvas, historyRows, markers) {
     if (!canvas) return;
+    const activeMarkers = Array.isArray(markers) && markers.length > 0 ? markers : FALLBACK_MARKERS;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const height = canvas.height;
     ctx.fillStyle = "#040706";
     ctx.fillRect(0, 0, w, height);
 
-    if (!historyRows || historyRows.length === 0) return;
-    const rowH = height / MAX_WATERFALL_ROWS;
-    for (let r = 0; r < historyRows.length; r += 1) {
-      const row = historyRows[r];
-      const cellW = w / row.length;
-      const y = r * rowH;
-      for (let c = 0; c < row.length; c += 1) {
-        ctx.fillStyle = heatColor(row[c]);
-        ctx.fillRect(c * cellW, y, Math.ceil(cellW), Math.ceil(rowH));
+    if (historyRows && historyRows.length > 0) {
+      const rowH = height / MAX_WATERFALL_ROWS;
+      for (let r = 0; r < historyRows.length; r += 1) {
+        const row = historyRows[r];
+        const cellW = w / row.length;
+        const y = r * rowH;
+        for (let c = 0; c < row.length; c += 1) {
+          ctx.fillStyle = heatColor(row[c]);
+          ctx.fillRect(c * cellW, y, Math.ceil(cellW), Math.ceil(rowH));
+        }
       }
     }
 
-    ctx.strokeStyle = "rgba(41, 217, 245, 0.35)";
     ctx.lineWidth = 1;
-    for (const m of MARKERS) {
+    for (const m of activeMarkers) {
+      ctx.strokeStyle = m.color || "rgba(41, 217, 245, 0.45)";
       const mx = Math.round((m.hz / MAX_HZ) * w) + 0.5;
       ctx.beginPath();
       ctx.moveTo(mx, 0);
@@ -149,8 +299,16 @@
     const [feedback, setFeedback] = React.useState(null);
 
     const [txText, setTxText] = React.useState("HELLO CLASS 2026");
-    const [txMode, setTxMode] = React.useState("audible");
+    const [txBand, setTxBand] = React.useState("audible");
+    const [txCustomF0, setTxCustomF0] = React.useState("4200");
+    const [txCustomF1, setTxCustomF1] = React.useState("5100");
     const [txLoopback, setTxLoopback] = React.useState(true);
+    const [txInFlightBanner, setTxInFlightBanner] = React.useState("");
+
+    const [rxBandChoice, setRxBandChoice] = React.useState("auto");
+    const [rxCustomF0, setRxCustomF0] = React.useState("4200");
+    const [rxCustomF1, setRxCustomF1] = React.useState("5100");
+    const lastServerBandKeyRef = React.useRef("");
 
     const spectrumCanvasRef = React.useRef(null);
     const waterfallCanvasRef = React.useRef(null);
@@ -164,8 +322,6 @@
         if (waterfallRowsRef.current.length > MAX_WATERFALL_ROWS) {
           waterfallRowsRef.current.length = MAX_WATERFALL_ROWS;
         }
-        drawSpectrum(spectrumCanvasRef.current, msg.spectrum_db);
-        drawWaterfall(waterfallCanvasRef.current, waterfallRowsRef.current);
       }
 
       if (msg.type === "snapshot") {
@@ -181,7 +337,13 @@
           return {
             ...prev,
             profile: msg.profile,
+            band: msg.band,
             mode: msg.mode,
+            f0_hz: msg.f0_hz,
+            f1_hz: msg.f1_hz,
+            active_markers: msg.active_markers || prev.active_markers,
+            tx_active: msg.tx_active,
+            tx_banner: msg.tx_banner,
             bit_ms: msg.bit_ms,
             fec: msg.fec,
             scan: msg.scan,
@@ -264,6 +426,48 @@
       };
     }, [applyTelemetry, refreshState]);
 
+    React.useEffect(() => {
+      if (!state) return;
+      const serverBand = state.band || (state.mode === "high" ? "ultrasonic" : state.mode) || "auto";
+      const key = `${serverBand}|${state.f0_hz ?? ""}|${state.f1_hz ?? ""}`;
+      if (key !== lastServerBandKeyRef.current) {
+        lastServerBandKeyRef.current = key;
+        setRxBandChoice(serverBand);
+        if (serverBand === "custom" && state.f0_hz != null && state.f1_hz != null) {
+          setRxCustomF0(String(Math.round(state.f0_hz)));
+          setRxCustomF1(String(Math.round(state.f1_hz)));
+        }
+      }
+    }, [state]);
+
+    const bounds = (state && state.band_bounds) || DEFAULT_BOUNDS;
+    const rxCustomCheck = validateCustomBandClient(rxCustomF0, rxCustomF1, bounds);
+    const txCustomCheck = validateCustomBandClient(txCustomF0, txCustomF1, bounds);
+
+    const previewCustom =
+      txBand === "custom" && txCustomCheck.valid
+        ? { f0: txCustomCheck.f0, f1: txCustomCheck.f1 }
+        : rxBandChoice === "custom" && rxCustomCheck.valid
+        ? { f0: rxCustomCheck.f0, f1: rxCustomCheck.f1 }
+        : null;
+
+    React.useEffect(() => {
+      if (!state) return;
+      const markers = buildCanvasMarkers(state, previewCustom);
+      drawSpectrum(spectrumCanvasRef.current, state.spectrum_db, markers);
+      drawWaterfall(waterfallCanvasRef.current, waterfallRowsRef.current, markers);
+    }, [
+      state,
+      rxBandChoice,
+      rxCustomF0,
+      rxCustomF1,
+      txBand,
+      txCustomF0,
+      txCustomF1,
+      previewCustom ? previewCustom.f0 : null,
+      previewCustom ? previewCustom.f1 : null,
+    ]);
+
     async function runAction(fn) {
       setBusy(true);
       setFeedback(null);
@@ -292,6 +496,20 @@
       state.status === "SYNC_LOCKED"
         ? `DECODING [${state.byte_index}/${state.expected_len || "?"} B]: ${state.partial_text || "..."}`
         : state.last_payload || "Waiting for acoustic carrier or offline demo stimulus...";
+    const activeTonesLabel = describeBandTones(state);
+    const effectiveBandTitle = state.active_mode
+      ? String(state.active_mode).toUpperCase()
+      : `${String(state.band || state.mode).toUpperCase()}${activeTonesLabel ? ` (${activeTonesLabel})` : ""}`;
+    const effectiveTxBanner = (state.tx_active && state.tx_banner) || txInFlightBanner;
+    const ultrasonicSelected =
+      txBand === "ultrasonic" ||
+      rxBandChoice === "ultrasonic" ||
+      state.band === "ultrasonic" ||
+      (txBand === "custom" && txCustomCheck.valid && Math.max(txCustomCheck.f0, txCustomCheck.f1) >= (bounds.audible_max_hz || 14000)) ||
+      (state.f0_hz != null && state.f1_hz != null && Math.max(state.f0_hz, state.f1_hz) >= (bounds.audible_max_hz || 14000));
+    const markerLegend = buildCanvasMarkers(state, previewCustom)
+      .map((m) => m.label)
+      .join(" / ");
 
     return h(
       "div",
@@ -332,6 +550,32 @@
         )
       ),
 
+      effectiveTxBanner
+        ? h(
+            "div",
+            {
+              className: "tx-active-banner",
+              role: "status",
+              "aria-live": "assertive",
+              "data-testid": "tx-active-banner",
+            },
+            h("span", null, effectiveTxBanner),
+            h("span", { className: "pill pill-cyan" }, "USER-TRIGGERED TX")
+          )
+        : null,
+
+      ultrasonicSelected
+        ? h(
+            "div",
+            {
+              className: "ultrasonic-notice",
+              role: "note",
+              "data-testid": "ultrasonic-notice",
+            },
+            "Near-inaudible ultrasonic tones active/selected (~16.2/17.2 kHz or >=14 kHz): keep visible disclosure active; laptop mics often roll off above 18 kHz."
+          )
+        : null,
+
       // Projector Spotlight Banner
       h(
         "section",
@@ -344,7 +588,7 @@
           h(
             "div",
             { className: "payload-meta" },
-            h("span", null, `Band: ${state.active_mode ? state.active_mode.toUpperCase() : state.mode.toUpperCase()}`),
+            h("span", { "data-testid": "band-meta" }, `Band: ${effectiveBandTitle}`),
             h("span", null, `Scan: ${state.scan.toUpperCase()}`),
             state.last_badge ? h("span", null, state.last_badge) : null
           )
@@ -399,7 +643,7 @@
             "div",
             { className: "panel-head" },
             h("h2", { className: "panel-title" }, "Acoustic Waterfall"),
-            h("span", { className: "panel-sub" }, "Markers: 1.8k/2.6k Audible · 16.2k/17.2k Ultrasonic")
+            h("span", { className: "panel-sub", "data-testid": "marker-legend" }, `Markers: ${markerLegend}`)
           ),
           h(
             "div",
@@ -479,14 +723,22 @@
                 "select",
                 {
                   className: "select",
-                  value: state.mode,
+                  value: rxBandChoice,
                   disabled: busy,
                   "data-testid": "mode-select",
-                  onChange: (e) => runAction(() => postJson("/api/profile", { mode: e.target.value })),
+                  onChange: (e) => {
+                    const next = e.target.value;
+                    setRxBandChoice(next);
+                    if (next !== "custom") {
+                      runAction(() => postJson("/api/profile", { band: next }));
+                    }
+                  },
                 },
-                h("option", { value: "auto" }, "Auto (High + Audible)"),
-                h("option", { value: "audible" }, "Audible (1.8 / 2.6 kHz)"),
-                h("option", { value: "high" }, "Near-Silent (16.2 / 17.2 kHz)")
+                h("option", { value: "auto" }, "Auto (Audible + Mid + Ultrasonic)"),
+                h("option", { value: "audible" }, "Audible (1800 / 2600 Hz)"),
+                h("option", { value: "mid" }, "Mid (7200 / 8100 Hz)"),
+                h("option", { value: "ultrasonic" }, "Ultrasonic / Near-Silent (16200 / 17200 Hz)"),
+                h("option", { value: "custom" }, "Custom (f0 / f1 Hz)")
               )
             ),
             h(
@@ -504,10 +756,82 @@
                 },
                 h("option", { value: "all" }, "All Bands (0.8 - 22.5 kHz)"),
                 h("option", { value: "audible" }, "Audible Only"),
+                h("option", { value: "mid" }, "Mid Only"),
                 h("option", { value: "ultrasonic" }, "Ultrasonic Only")
               )
             )
           ),
+          rxBandChoice === "custom"
+            ? h(
+                "div",
+                null,
+                h(
+                  "div",
+                  { className: "custom-band-row" },
+                  h(
+                    "label",
+                    { className: "field-label" },
+                    "RX f0 (Hz)",
+                    h("input", {
+                      type: "number",
+                      className: "input",
+                      value: rxCustomF0,
+                      min: bounds.min_hz,
+                      max: bounds.max_hz,
+                      step: "10",
+                      "data-testid": "rx-custom-f0",
+                      onChange: (e) => setRxCustomF0(e.target.value),
+                    })
+                  ),
+                  h(
+                    "label",
+                    { className: "field-label" },
+                    "RX f1 (Hz)",
+                    h("input", {
+                      type: "number",
+                      className: "input",
+                      value: rxCustomF1,
+                      min: bounds.min_hz,
+                      max: bounds.max_hz,
+                      step: "10",
+                      "data-testid": "rx-custom-f1",
+                      onChange: (e) => setRxCustomF1(e.target.value),
+                    })
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-cyan",
+                      disabled: busy || !rxCustomCheck.valid,
+                      "data-testid": "rx-band-apply",
+                      onClick: () =>
+                        runAction(() =>
+                          postJson("/api/profile", {
+                            band: "custom",
+                            f0: rxCustomCheck.f0,
+                            f1: rxCustomCheck.f1,
+                          })
+                        ),
+                    },
+                    "Apply Custom"
+                  )
+                ),
+                !rxCustomCheck.valid
+                  ? h(
+                      "div",
+                      { className: "inline-validation err", role: "alert", "data-testid": "rx-band-error" },
+                      rxCustomCheck.error
+                    )
+                  : rxCustomCheck.warning
+                  ? h(
+                      "div",
+                      { className: "inline-validation warn", "data-testid": "rx-band-warn" },
+                      rxCustomCheck.warning
+                    )
+                  : null
+              )
+            : null,
           h(
             "div",
             { className: "btn-group" },
@@ -532,8 +856,21 @@
                 className: "btn",
                 disabled: busy,
                 "data-testid": "check-btn",
-                onClick: () =>
-                  runAction(() => postJson("/api/check", { mode: "both", loopback: !state.capture_running })),
+                onClick: () => {
+                  const payload =
+                    state.band === "custom" && state.f0_hz != null && state.f1_hz != null
+                      ? {
+                          band: "custom",
+                          f0: state.f0_hz,
+                          f1: state.f1_hz,
+                          loopback: !state.capture_running,
+                        }
+                      : {
+                          band: state.band || "auto",
+                          loopback: !state.capture_running,
+                        };
+                  runAction(() => postJson("/api/check", payload));
+                },
               },
               state.capture_running ? "Link Check (Live Mic)" : "Link Check (Loopback)"
             )
@@ -577,11 +914,15 @@
                 "select",
                 {
                   className: "select",
-                  value: txMode,
-                  onChange: (e) => setTxMode(e.target.value),
+                  value: txBand,
+                  disabled: busy,
+                  "data-testid": "tx-band-select",
+                  onChange: (e) => setTxBand(e.target.value),
                 },
                 h("option", { value: "audible" }, "Audible (1800 / 2600 Hz)"),
-                h("option", { value: "high" }, "Near-Silent (16200 / 17200 Hz)")
+                h("option", { value: "mid" }, "Mid (7200 / 8100 Hz)"),
+                h("option", { value: "ultrasonic" }, "Ultrasonic / Near-Silent (16200 / 17200 Hz)"),
+                h("option", { value: "custom" }, "Custom (f0 / f1 Hz)")
               )
             ),
             h(
@@ -600,6 +941,59 @@
               )
             )
           ),
+          txBand === "custom"
+            ? h(
+                "div",
+                null,
+                h(
+                  "div",
+                  { className: "form-row" },
+                  h(
+                    "label",
+                    { className: "field-label" },
+                    "TX f0 (Hz)",
+                    h("input", {
+                      type: "number",
+                      className: "input",
+                      value: txCustomF0,
+                      min: bounds.min_hz,
+                      max: bounds.max_hz,
+                      step: "10",
+                      "data-testid": "tx-custom-f0",
+                      onChange: (e) => setTxCustomF0(e.target.value),
+                    })
+                  ),
+                  h(
+                    "label",
+                    { className: "field-label" },
+                    "TX f1 (Hz)",
+                    h("input", {
+                      type: "number",
+                      className: "input",
+                      value: txCustomF1,
+                      min: bounds.min_hz,
+                      max: bounds.max_hz,
+                      step: "10",
+                      "data-testid": "tx-custom-f1",
+                      onChange: (e) => setTxCustomF1(e.target.value),
+                    })
+                  )
+                ),
+                !txCustomCheck.valid
+                  ? h(
+                      "div",
+                      { className: "inline-validation err", role: "alert", "data-testid": "tx-band-error" },
+                      txCustomCheck.error
+                    )
+                  : txCustomCheck.warning
+                  ? h(
+                      "div",
+                      { className: "inline-validation warn", "data-testid": "tx-band-warn" },
+                      txCustomCheck.warning
+                    )
+                  : null
+              )
+            : null,
           h(
             "div",
             { className: "btn-group" },
@@ -608,19 +1002,36 @@
               {
                 type: "button",
                 className: "btn btn-primary",
-                disabled: busy || !txText.trim(),
+                disabled: busy || !txText.trim() || (txBand === "custom" && !txCustomCheck.valid),
                 "data-testid": "tx-submit-btn",
                 onClick: () =>
                   runAction(async () => {
-                    const out = await postJson("/api/tx", {
-                      text: txText,
-                      mode: txMode,
-                      loopback_only: txLoopback,
-                    });
-                    setFeedback({
-                      kind: "ok",
-                      text: `TX complete (${out.mode}, ${out.frames} frame(s), ~${out.estimated_sec}s)`,
-                    });
+                    const pair = resolveSelectedBandPair(txBand, txCustomCheck.f0, txCustomCheck.f1, state.band_presets);
+                    const banner = `TX ACTIVE (${txBand}, ${Math.round(pair.f0)} / ${Math.round(pair.f1)} Hz) — ${txLoopback ? "LOOPBACK" : "SPEAKER"}`;
+                    setTxInFlightBanner(banner);
+                    try {
+                      const body =
+                        txBand === "custom"
+                          ? {
+                              text: txText,
+                              band: "custom",
+                              f0: txCustomCheck.f0,
+                              f1: txCustomCheck.f1,
+                              loopback_only: txLoopback,
+                            }
+                          : {
+                              text: txText,
+                              band: txBand,
+                              loopback_only: txLoopback,
+                            };
+                      const out = await postJson("/api/tx", body);
+                      setFeedback({
+                        kind: "ok",
+                        text: `TX complete (${out.band || out.mode} ${Math.round(out.f0_hz || pair.f0)}/${Math.round(out.f1_hz || pair.f1)} Hz, ${out.frames} frame(s), ~${out.estimated_sec}s)`,
+                      });
+                    } finally {
+                      setTxInFlightBanner("");
+                    }
                   }),
               },
               txLoopback ? "Send via Loopback" : "Transmit Audio"

@@ -153,9 +153,15 @@ def main(argv: list[str] | None = None) -> int:
             args.host,
         )
 
+    cust = getattr(args, "_resolved_bands", [])
+    cust_f0 = cust[0].f0 if (len(cust) == 1 and cust[0].name == "custom") else None
+    cust_f1 = cust[0].f1 if (len(cust) == 1 and cust[0].name == "custom") else None
     engine = DashboardEngine(
         sample_rate=args.sample_rate,
+        band=getattr(args, "band", "auto"),
         mode=args.mode,
+        f0=cust_f0,
+        f1=cust_f1,
         profile=args.profile,
         bit_ms=args.bit_ms,
         fec=args.fec,
