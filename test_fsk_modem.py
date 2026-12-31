@@ -372,6 +372,8 @@ class CliEndToEndTests(unittest.TestCase):
             input=":high\nHello stage audience!\n:audible\nSound check 123\n:quit\n",
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         self.assertIn("Switched to High-Freq Stage", proc.stdout)
@@ -627,6 +629,8 @@ class TerminalUiTests(unittest.TestCase):
             input=":status\n:help\n:clear\n:quit\n",
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         self.assertIn("[STATUS]", proc.stdout)

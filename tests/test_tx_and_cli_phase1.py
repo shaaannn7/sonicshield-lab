@@ -120,6 +120,8 @@ def test_tx_interactive_fec_clear_f0_and_error_resilience(tmp_path: Path) -> Non
         input=":fec invalid_val\n:fec on\n:status\nFEC_HI\n:high\n:clear\n:quit\n",
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     assert "Usage: :fec [on|off]" in proc.stdout
