@@ -678,7 +678,7 @@ def synthesize_fsk_samples(
         prev_freq = target_freq
 
     phases = np.cumsum((2.0 * math.pi * freqs) / float(sample_rate))
-    tone = np.sin(phases) * float(volume)
+    tone: np.ndarray = np.sin(phases) * float(volume)
 
     if edge_fade_samples > 1:
         fade_in = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, edge_fade_samples)))
