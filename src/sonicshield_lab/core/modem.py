@@ -687,7 +687,8 @@ def synthesize_fsk_samples(
         tone[-edge_fade_samples:] *= fade_out
 
     if tail_samples > 0:
-        return np.concatenate([tone, np.zeros(tail_samples, dtype=np.float64)])
+        combined: np.ndarray = np.concatenate([tone, np.zeros(tail_samples, dtype=np.float64)])
+        return combined
     return tone
 
 
