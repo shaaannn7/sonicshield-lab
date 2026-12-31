@@ -1640,6 +1640,13 @@ def _run(args: argparse.Namespace, use_color: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     try:
         args = parse_args(argv)
     except (ValueError, OSError) as exc:
