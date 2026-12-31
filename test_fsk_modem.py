@@ -372,6 +372,8 @@ class CliEndToEndTests(unittest.TestCase):
             input=":high\nHello stage audience!\n:audible\nSound check 123\n:quit\n",
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         self.assertIn("Switched to High-Freq Stage", proc.stdout)
@@ -627,6 +629,8 @@ class TerminalUiTests(unittest.TestCase):
             input=":status\n:help\n:clear\n:quit\n",
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         self.assertIn("[STATUS]", proc.stdout)
@@ -927,6 +931,7 @@ class ReceiverFeatureTests(unittest.TestCase):
             self.assertEqual(bad_proc.returncode, 1)
             self.assertIn("NO SIGNAL", bad_proc.stdout)
 
+    @unittest.skipIf(sys.platform == "win32", "Uses POSIX shell script fake parecord")
     def test_receiver_validation_errors_and_fake_recorder_subprocess(self) -> None:
         import os
         import stat

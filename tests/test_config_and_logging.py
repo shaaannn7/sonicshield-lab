@@ -58,7 +58,8 @@ def test_config_roundtrip_and_env_overrides(tmp_path: Path, monkeypatch: pytest.
     band_cfg = SonicShieldConfig()
     band_cfg.modem.band = "mid"
     band_path = save_config(band_cfg, tmp_path / "band.toml")
-    assert stat.S_IMODE(os.stat(band_path).st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(band_path).st_mode) == 0o600
     loaded_band = load_config(band_path, apply_env=False)
     assert loaded_band.resolved_band_defaults() == ("mid", None, None)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import shutil
 import sys
@@ -1640,6 +1641,11 @@ def _run(args: argparse.Namespace, use_color: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding="utf-8", errors="replace")
     try:
         args = parse_args(argv)
     except (ValueError, OSError) as exc:

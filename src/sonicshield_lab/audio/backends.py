@@ -91,9 +91,9 @@ class CaptureBackend(Protocol):
 def _import_sounddevice() -> Any:
     try:
         import sounddevice as sd  # type: ignore[import-not-found]
-    except ImportError as exc:
+    except (ImportError, OSError) as exc:
         raise AudioBackendUnavailable(
-            "PortAudio backend requires optional package 'sounddevice'. "
+            "PortAudio backend requires optional package 'sounddevice' and the system PortAudio library. "
             "Install with: pip install \"sonicshield-lab[audio]\""
         ) from exc
     return sd
